@@ -1,6 +1,6 @@
 import * as React from "react"
 import { addPropertyControls, ControlType, RenderTarget } from "framer"
-import { bakeIris, blurLevels } from "./irisArt"
+import { bakeGrid, blurLevels, drawGalaxy, makeGalaxies, type Galaxy } from "./skyArt"
 
 type Pt = [number, number]
 type Shape = { cx: number; cy: number; scale: number; nodes: Pt[]; edges: [number, number][] }
@@ -44,7 +44,7 @@ interface Props {
     style?: React.CSSProperties
 }
 
-type Star = { x: number; y: number; r: number; a: number; ph: number; sp: number; z: number }
+type Star = { x: number; y: number; r: number; a: number; ph: number; sp: number; z: number; band?: number }
 type Layer = { canvas: HTMLCanvasElement; z: number }
 
 // Depth bands for the pre-rendered field. Each band moves as one image.
@@ -52,6 +52,9 @@ type Layer = { canvas: HTMLCanvasElement; z: number }
 const MAX_LEVEL = 4
 // The scope magnifies what it looks at
 const MAG = 1.7
+// Focal depths: each star and galaxy sits at one of these; the focus ring brings one depth sharp at a time
+const FOCALS = [-0.8, -0.4, 0, 0.4, 0.8]
+const nearestFocal = (v: number) => FOCALS.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a))
 
 const FIELD_BANDS: [number, number][] = [
     [0.25, 0.5],
@@ -88,17 +91,18 @@ export default function ConstellationField(props: Props) {
         let live: Star[] = []
         let fieldLayers: Layer[] = []
         let hiddenLayer: Layer | null = null
-        // Hidden art, seen only through the scope: the eye, in a sharp copy and three blurred copies
-        let irisLevels: HTMLCanvasElement[] = []
-        let irisR = 0
-        let irisDpr = 0
-        // Blurred copies of everything else inside the scope (stars), for defocus. Index 0 is unused.
-        let contentLevels: HTMLCanvasElement[] = []
+        // Inside the scope: one layer per focal depth, each with a sharp copy and four blurred copies
+        let bands: { z: number; focal: number; levels: HTMLCanvasElement[] }[] = []
+        let galaxies: Galaxy[] = []
+        // Galaxies as the naked eye sees them outside the scope: faint smudges
+        let smudge: HTMLCanvasElement | null = null
+        let gridLayer: HTMLCanvasElement | null = null
         const revealAll = typeof location !== "undefined" && new URLSearchParams(location.search).has("reveal")
         const focus = focusRef.current
         // Turning the focus ring: hold the pointer down, the scope holds still, drag around it to turn
         const view = { left: 0, top: 0, k: 1, sx: 0, sy: 0 }
         const grab = { on: false, ang: 0, x: 0, used: false, glow: 0 }
+        const lock = { err: 0, glow: 1 }
         const TURN = Math.PI * 0.8 // a turn of ~145 degrees runs focus across its full range
         const pointer = { cx: -9999, cy: -9999, last: -1e9, touch: false, frozen: false }
         const scope = { x: 0, y: 0, vx: 0, vy: 0, ready: false, speed: 0, focus: isCanvas ? 1 : 0 }
@@ -143,28 +147,72 @@ export default function ConstellationField(props: Props) {
             return { canvas: c, z }
         }
 
-        const makeArt = () => {
-            // The eye is expensive to draw, so it is only redrawn when the size changes noticeably
-            const Ri = Math.min(w, h) * 0.1
-            if (!irisLevels.length || irisDpr !== dpr || Math.abs(Ri - irisR) / irisR > 0.08) {
-                irisR = Ri
-                irisDpr = dpr
-                irisLevels = blurLevels(bakeIris(mulberry32(seed * 31 + 5), Ri, dpr * MAG, artColor, MAG), [4, 2, 2, 2])
-            }
-            // Stars inside the scope, flattened at a third of the resolution, then halved twice more
+        const makeScope = (stars: Star[]) => {
             const lw = w + depth * 2
             const lh = h + depth * 2
-            const base = document.createElement("canvas")
-            base.width = Math.max(1, Math.round((lw * dpr) / 3))
-            base.height = Math.max(1, Math.round((lh * dpr) / 3))
-            const bc = base.getContext("2d")
-            if (bc) {
-                bc.imageSmoothingQuality = "high"
-                for (const L of fieldLayers) bc.drawImage(L.canvas, 0, 0, base.width, base.height)
-                if (hiddenLayer) bc.drawImage(hiddenLayer.canvas, 0, 0, base.width, base.height)
+            const bd = Math.min(dpr, 1.25)
+            galaxies = makeGalaxies(mulberry32(seed * 17 + 3), w, h, 7, FOCALS)
+            bands = FOCALS.map((fc, k) => {
+                // Galaxies blur by averaging down; stars are redrawn per step as wider, dimmer discs,
+                // the way a defocused star spreads its light instead of disappearing
+                const g0 = document.createElement("canvas")
+                g0.width = Math.max(1, Math.round(lw * bd))
+                g0.height = Math.max(1, Math.round(lh * bd))
+                const gc = g0.getContext("2d")
+                if (gc) {
+                    gc.setTransform(bd, 0, 0, bd, 0, 0)
+                    for (const g of galaxies) if (g.focal === fc) drawGalaxy(gc, g, starColor, depth, depth)
+                }
+                const gal = blurLevels(g0, [2, 2, 2, 2])
+                const mine = stars.filter((st) => st.band === k)
+                // Every blurred step is drawn at half resolution so discs stay round and smooth
+                const hb = bd / 2
+                const levels = gal.map((gimg, L) => {
+                    let c = gimg
+                    if (L > 0) {
+                        c = document.createElement("canvas")
+                        c.width = Math.max(1, Math.round(lw * hb))
+                        c.height = Math.max(1, Math.round(lh * hb))
+                    }
+                    const lc = c.getContext("2d")
+                    if (lc) {
+                        lc.imageSmoothingQuality = "high"
+                        if (L > 0) lc.drawImage(gimg, 0, 0, c.width, c.height)
+                        const sc = L > 0 ? hb : bd
+                        lc.setTransform(sc, 0, 0, sc, 0, 0)
+                        lc.fillStyle = starColor
+                        const grow = L * 0.55 + L * L * 0.3
+                        for (const st of mine) {
+                            const a = Math.min(1, (st.a * 1.1) / (1 + L * 1.1))
+                            const r = st.r + grow
+                            // soft disc: faint wide halo plus a denser middle
+                            lc.globalAlpha = a * (L > 0 ? 0.55 : 1)
+                            lc.beginPath()
+                            lc.arc(st.x + depth, st.y + depth, r, 0, Math.PI * 2)
+                            lc.fill()
+                            if (L > 0) {
+                                lc.globalAlpha = a * 0.45
+                                lc.beginPath()
+                                lc.arc(st.x + depth, st.y + depth, r * 0.55, 0, Math.PI * 2)
+                                lc.fill()
+                            }
+                        }
+                    }
+                    return c
+                })
+                // nearer depths shift more with the scope
+                return { z: 0.1 + k * 0.12, focal: fc, levels }
+            })
+            const sm = document.createElement("canvas")
+            sm.width = Math.max(1, Math.round(lw / 3))
+            sm.height = Math.max(1, Math.round(lh / 3))
+            const sc = sm.getContext("2d")
+            if (sc) {
+                sc.setTransform(1 / 3, 0, 0, 1 / 3, 0, 0)
+                for (const g of galaxies) drawGalaxy(sc, g, starColor, depth, depth)
             }
-            const lv = blurLevels(base, [2, 2, 2])
-            contentLevels = [base, lv[0], lv[1], lv[2], lv[3]]
+            smudge = blurLevels(sm, [2])[1]
+            gridLayer = bakeGrid(w, h, dpr, lineColor)
         }
 
         const build = () => {
@@ -193,7 +241,11 @@ export default function ConstellationField(props: Props) {
             const quiet = field.filter((s) => s.r <= 1.05)
             fieldLayers = FIELD_BANDS.map(([lo, hi]) => makeLayer(quiet.filter((s) => s.z >= lo && (s.z < hi || hi === 1)), (lo + hi) / 2))
             hiddenLayer = makeLayer(hidden, 0.2)
-            makeArt()
+            // Every star gets a focal depth; live (bright) stars keep theirs for their defocus discs
+            for (const st of field) st.band = Math.floor(rand() * FOCALS.length)
+            for (const st of hidden) st.band = Math.floor(rand() * FOCALS.length)
+            moonStar.band = 2
+            makeScope(quiet.concat(hidden))
 
             if (!scope.ready) {
                 scope.x = w / 2
@@ -252,7 +304,7 @@ export default function ConstellationField(props: Props) {
                 // with a slight settle, like a heavy instrument on a mount. Stepped in fixed 4ms slices
                 // so the feel is the same at 60Hz and 120Hz and never overshoots on a slow frame.
                 const wn = 16 - 10 * Math.min(1, weight)
-                const zeta = 0.92 - 0.12 * Math.min(1, weight)
+                const zeta = 0.93 - 0.04 * Math.min(1, weight)
                 let left = dt
                 while (left > 0) {
                     const s = Math.min(4, left) / 1000
@@ -311,6 +363,15 @@ export default function ConstellationField(props: Props) {
             ctx.fillStyle = background
             ctx.fillRect(0, 0, w, h)
             drawField(1)
+            if (smudge) {
+                ctx.globalAlpha = 0.9
+                ctx.drawImage(smudge, -depth + ofx(0.4), -depth + ofy(0.4), lw, lh)
+            }
+            if (gridLayer) {
+                ctx.globalAlpha = fade
+                ctx.drawImage(gridLayer, 0, 0, w, h)
+            }
+            ctx.globalAlpha = 1
 
             const allPts = SHAPES.map(shapeNodes)
             ctx.fillStyle = starColor
@@ -331,7 +392,7 @@ export default function ConstellationField(props: Props) {
             ctx.fillStyle = background
             ctx.fillRect(sx - R, sy - R, R * 2, R * 2)
             ctx.fillStyle = starColor
-            ctx.globalAlpha = 0.08
+            ctx.globalAlpha = 0.045
             ctx.fillRect(sx - R, sy - R, R * 2, R * 2)
             ctx.globalAlpha = 1
             // A real eyepiece: the view inside is magnified about the scope's centre, so a small move of the
@@ -343,48 +404,38 @@ export default function ConstellationField(props: Props) {
             ctx.translate(sx + jx, sy + jy)
             ctx.scale(MAG, MAG)
             ctx.translate(-sx, -sy)
-            // Focus: the ring sets how far the scope is from sharp; moving the scope softens it slightly.
-            // The view crossfades between the sharp drawing and three progressively blurred copies.
-            const defocus = Math.min(1, Math.abs(focus.value) + (1 - f) * 0.18)
-            const m = defocus * MAX_LEVEL
-            const i0 = Math.min(MAX_LEVEL, Math.floor(m))
-            const fr = m - i0
-            const ecx = landX * w + ofx(0.15)
-            const ecy = landY * h + ofy(0.15)
-            const rot = reduce ? 0 : t * 0.07
-            const drawEye = (lv: number, a: number) => {
-                const c = irisLevels[lv]
-                if (!c || a <= 0.002) return
-                const half = irisR * 1.15
-                ctx.save()
-                ctx.globalAlpha = Math.min(1, a)
-                ctx.translate(ecx, ecy)
-                ctx.rotate(rot)
-                ctx.drawImage(c, -half, -half, half * 2, half * 2)
-                ctx.restore()
-            }
-            const layer = (lv: number, wgt: number) => {
-                if (wgt <= 0.002) return
-                if (lv === 0) {
-                    drawField(1.25, wgt)
-                    if (hiddenLayer && f > 0.01) {
-                        ctx.globalAlpha = f * wgt
-                        ctx.drawImage(hiddenLayer.canvas, -depth + ofx(hiddenLayer.z), -depth + ofy(hiddenLayer.z), lw, lh)
-                    }
-                    drawEye(0, wgt)
-                } else {
-                    // Blurred stars spread their light, so they are lifted a little to stay visible
-                    const c = contentLevels[lv]
-                    if (c) {
-                        ctx.globalAlpha = Math.min(1, wgt * (1 + lv * 0.5))
-                        ctx.drawImage(c, -depth + ofx(0.4), -depth + ofy(0.4), lw, lh)
-                    }
-                    drawEye(lv, wgt * (1 + lv * 0.2))
+            // Focus by depth: each depth is sharp at its own focal setting and blurs with distance from it,
+            // so turning the ring brings different stars and galaxies into focus. Moving the scope softens all.
+            const soft = (1 - f) * 0.45
+            for (const band of bands) {
+                const d = Math.abs(focus.value - band.focal) / 0.4 + soft
+                const m = Math.min(MAX_LEVEL, d * 1.7)
+                const i0 = Math.min(MAX_LEVEL, Math.floor(m))
+                const fr = m - i0
+                const bx = -depth + ofx(band.z)
+                const by = -depth + ofy(band.z)
+                const put = (lv: number, wgt: number) => {
+                    const c = band.levels[lv]
+                    if (!c || wgt <= 0.002) return
+                    // blurred light spreads, so it is lifted a little to stay visible
+                    ctx.globalAlpha = Math.min(1, wgt * (1 + lv * 0.12))
+                    ctx.drawImage(c, bx, by, lw, lh)
                 }
-                ctx.globalAlpha = 1
+                put(i0, 1 - fr)
+                if (i0 < MAX_LEVEL) put(i0 + 1, fr)
             }
-            layer(i0, 1 - fr)
-            if (i0 < MAX_LEVEL) layer(i0 + 1, fr)
+            // Bright stars: sharp points at their own depth, soft discs away from it
+            ctx.fillStyle = starColor
+            for (const st of live) {
+                const fc = FOCALS[st.band ?? 2]
+                const dd = Math.abs(focus.value - fc) / 0.4 + soft
+                const tw = reduce ? 1 : 0.65 + 0.35 * Math.sin(t * st.sp + st.ph)
+                ctx.globalAlpha = Math.min(1, (st.a * tw * 1.05) / (1 + dd * dd * 2.2))
+                ctx.beginPath()
+                ctx.arc(st.x + ofx(st.z), st.y + ofy(st.z), st.r * (1 + dd * 2.4), 0, Math.PI * 2)
+                ctx.fill()
+            }
+            ctx.globalAlpha = 1
             ctx.restore()
             // Eyepiece vignette: the view darkens toward the rim
             const vg = ctx.createRadialGradient(sx, sy, R * 0.55, sx, sy, R)
@@ -393,6 +444,11 @@ export default function ConstellationField(props: Props) {
             ctx.globalAlpha = 1
             ctx.fillStyle = vg
             ctx.fillRect(sx - R, sy - R, R * 2, R * 2)
+            if (gridLayer) {
+                ctx.globalAlpha = 0.6 * fade
+                ctx.drawImage(gridLayer, 0, 0, w, h)
+                ctx.globalAlpha = 1
+            }
             if (allPts.length) {
                 ctx.strokeStyle = lineColor
                 ctx.lineWidth = 0.8
@@ -412,13 +468,8 @@ export default function ConstellationField(props: Props) {
             ctx.globalAlpha = 1
 
             // Preview aid: add ?reveal to the URL to see all the hidden art at once
-            if (revealAll && irisLevels[0]) {
-                const half = irisR * 1.15
-                ctx.save()
-                ctx.translate(landX * w, landY * h)
-                ctx.rotate(rot)
-                ctx.drawImage(irisLevels[0], -half, -half, half * 2, half * 2)
-                ctx.restore()
+            if (revealAll) {
+                for (const band of bands) ctx.drawImage(band.levels[0], -depth, -depth, lw, lh)
             }
 
             // Crosshair across the whole field, broken around the scope
@@ -440,44 +491,30 @@ export default function ConstellationField(props: Props) {
             ctx.stroke()
 
             // Reticle: two rings at the same thin weight
+            // Focus lock: how far the ring is from the nearest focal depth (0 = locked)
+            const near = nearestFocal(focus.value)
+            const err = Math.min(1, Math.abs(focus.value - near) / 0.2)
+            lock.err += (err - lock.err) * (1 - Math.exp(-dt / 90))
+            const locked = lock.err < 0.08
+            lock.glow += ((locked ? 1 : 0) - lock.glow) * (1 - Math.exp(-dt / 160))
+            // The gap between the rim and the second ring opens as focus drifts and closes when it locks
+            const gap = 4 + 10 * lock.err
             ctx.globalAlpha = crosshair * reticle * fade
             ctx.beginPath()
             ctx.arc(sx, sy, R, 0, Math.PI * 2)
-            ctx.moveTo(sx + R + 7, sy)
-            ctx.arc(sx, sy, R + 7, 0, Math.PI * 2)
+            ctx.moveTo(sx + R + gap, sy)
+            ctx.arc(sx, sy, R + gap, 0, Math.PI * 2)
             ctx.stroke()
-            // Focus ring: knurled band outside the reticle that turns with the focus
+            // Outer ring: closes in on the scope as focus locks, backs away as it drifts
             grab.glow += ((grab.on ? 1 : 0) - grab.glow) * (1 - Math.exp(-dt / 120))
             {
-                const turn = focus.value * TURN
-                const r1 = R + 10
-                const r2 = R + 15
-                ctx.lineWidth = 0.8
-                ctx.globalAlpha = (0.22 + 0.45 * grab.glow) * reticle * fade
+                const ro = R + gap + 7 + 34 * lock.err
+                ctx.lineWidth = 0.6 + 0.5 * lock.glow
+                ctx.globalAlpha = (0.16 + 0.3 * lock.glow + 0.2 * grab.glow) * reticle * fade
                 ctx.beginPath()
-                for (let i = 0; i < 120; i++) {
-                    const a = turn + (i / 120) * Math.PI * 2
-                    const long = i % 10 === 0
-                    const ca = Math.cos(a)
-                    const sa = Math.sin(a)
-                    ctx.moveTo(sx + ca * r1, sy + sa * r1)
-                    ctx.lineTo(sx + ca * (long ? r2 + 4 : r2), sy + sa * (long ? r2 + 4 : r2))
-                }
+                ctx.arc(sx, sy, ro, 0, Math.PI * 2)
                 ctx.stroke()
-                // Index mark at the top: the ring's zero sits under it when the view is sharp
-                ctx.globalAlpha = (0.5 + 0.4 * grab.glow) * reticle * fade
-                ctx.beginPath()
-                ctx.moveTo(sx, sy - r2 - 9)
-                ctx.lineTo(sx - 3, sy - r2 - 14)
-                ctx.lineTo(sx + 3, sy - r2 - 14)
-                ctx.closePath()
-                ctx.fillStyle = lineColor
-                ctx.fill()
-                ctx.lineWidth = 1.6
-                ctx.beginPath()
-                ctx.moveTo(sx + Math.cos(turn - Math.PI / 2) * (r1 - 2), sy + Math.sin(turn - Math.PI / 2) * (r1 - 2))
-                ctx.lineTo(sx + Math.cos(turn - Math.PI / 2) * (r2 + 6), sy + Math.sin(turn - Math.PI / 2) * (r2 + 6))
-                ctx.stroke()
+                ctx.lineWidth = 0.6
             }
             // Ticks where the crosshair crosses the rings
             ctx.lineWidth = 2
@@ -510,18 +547,19 @@ export default function ConstellationField(props: Props) {
                 const raH = Math.floor(ra)
                 const raM = Math.floor((ra - raH) * 60)
                 const dec = Math.round(90 - (sy / h) * 180)
-                const txt = "RA " + String(raH).padStart(2, "0") + "h " + String(raM).padStart(2, "0") + "m   DEC " + (dec >= 0 ? "+" : "-") + String(Math.abs(dec)).padStart(2, "0") + "°   FOCUS " + (focus.value >= 0 ? "+" : "−") + Math.abs(focus.value).toFixed(2)
+                const txt = "RA " + String(raH).padStart(2, "0") + "h " + String(raM).padStart(2, "0") + "m   DEC " + (dec >= 0 ? "+" : "-") + String(Math.abs(dec)).padStart(2, "0") + "°   FOCUS " + (focus.value >= 0 ? "+" : "−") + Math.abs(focus.value).toFixed(2) + (locked ? "  LOCK" : "")
                 ctx.globalAlpha = 0.6 * reticle * fade
                 ctx.fillStyle = starColor
                 ctx.font = "11px 'Geist Mono', ui-monospace, monospace"
                 ctx.textAlign = "center"
                 // Readout sits below the scope, or above it when there is no room below
-                const below = sy + R + 52 <= h
+                const off = gap + 7 + 34 * lock.err + 14
+                const below = sy + R + off + 34 <= h
                 ctx.textBaseline = below ? "top" : "bottom"
-                ctx.fillText(txt, sx, below ? sy + R + 30 : sy - R - 30)
+                ctx.fillText(txt, sx, below ? sy + R + off : sy - R - off)
                 if (!grab.used && !pointer.touch) {
                     ctx.globalAlpha = 0.38 * reticle * fade
-                    ctx.fillText("HOLD AND DRAG TO FOCUS", sx, below ? sy + R + 46 : sy - R - 46)
+                    ctx.fillText("HOLD AND DRAG TO FOCUS", sx, below ? sy + R + off + 16 : sy - R - off - 16)
                 }
             }
             ctx.globalAlpha = 1
@@ -552,6 +590,11 @@ export default function ConstellationField(props: Props) {
             grab.x = e.clientX
         }
         const onUp = () => {
+            if (grab.on) {
+                // Let go near a focal depth and the ring settles into it
+                const near = nearestFocal(focus.target)
+                if (Math.abs(focus.target - near) < 0.09) focus.target = near
+            }
             grab.on = false
         }
         const onMove = (e: PointerEvent) => {

@@ -48,7 +48,7 @@ export default function Home() {
                         starColor="#EDE9E1"
                         lineColor="#EDE9E1"
                         density={260}
-                        hiddenDensity={620}
+                        hiddenDensity={1600}
                         scopeRadius={260}
                         depth={36}
                         landX={0.5}
@@ -60,7 +60,7 @@ export default function Home() {
                         readout={true}
                         idleWander={true}
                         seed={7}
-                        weight={0.6}
+                        weight={0.82}
                         artColor="#EDE9E1"
                         showFocus={true}
                     />
