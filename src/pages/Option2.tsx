@@ -9,24 +9,12 @@ import "../option2/option2.css"
 // Option 2 of the Teaser home page: light editorial layout with a large name,
 // and two zoomed orchids bleeding off the left and right edges with ink-like motion.
 
+// One orchid, zoomed in and cut off by the right edge
 const heroFlowers = (w: number, h: number): Flower[] => {
-    const narrow = w < 760
-    if (narrow) {
-        return [
-            { x: -w * 0.16, y: h * 0.1, h: h * 0.44, rot: -0.28, flip: false, seed: 1.3 },
-            { x: w * 1.1, y: h * 0.77, h: h * 0.42, rot: 0.34, flip: true, seed: 4.7 },
-        ]
-    }
+    if (w < 760) return [{ x: w * 1.0, y: h * 0.2, h: h * 0.5, rot: 0.3, flip: true, seed: 4.7 }]
     const s = Math.max(h, w * 0.56)
-    return [
-        { x: -s * 0.11, y: h * 0.32, h: s * 1.0, rot: -0.22, flip: false, seed: 1.3 },
-        { x: w + s * 0.12, y: h * 0.76, h: s * 0.95, rot: 0.3, flip: true, seed: 4.7 },
-    ]
+    return [{ x: w * 0.94, y: h * 0.5, h: s * 1.38, rot: 0.26, flip: true, seed: 4.7 }]
 }
-
-const footerFlower = (w: number, h: number): Flower[] => [
-    { x: w * 0.97, y: h * 0.86, h: Math.min(w * 0.75, h * 1.25), rot: -0.5, flip: false, seed: 8.2 },
-]
 
 const experience = [
     { org: "ALLEN", role: "Visual Designer" },
@@ -161,9 +149,6 @@ export default function Option2() {
 
             {/* Contact */}
             <footer id="o2-contact" className="o2-footer">
-                <div className="o2-footer-orchid">
-                    <OrchidInk layout={footerFlower} />
-                </div>
                 <span className="o2-label">Get in touch</span>
                 <a className="o2-mail" href="mailto:saksheerie@gmail.com">
                     saksheerie@gmail.com

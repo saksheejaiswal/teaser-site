@@ -82,22 +82,28 @@ vec4 shade(vec2 uv, vec2 ptrUv, float seed){
     grow += uPtrAmt * 1.2 * exp(-dot(pd, pd) / 0.02);
     grow *= uIntro;
 
-    // the pigment is read from a displaced spot, so it flows across the petal like wet ink
-    vec2 off = dir * 0.028 * grow + (vec2(n1, n2) - 0.5) * 0.07 * (0.35 + grow);
+    // wet-on-wet: the whole petal colour is read from a slowly displaced, softened spot,
+    // so neighbouring colours run into each other while the flower's outline stays put
+    vec2 q2 = uv * 1.5 + seed * 3.0;
+    float w1 = fbm(q2 + vec2(t * 0.03, t * 0.012));
+    float w2 = fbm(q2 + vec2(3.7, 8.1) - vec2(t * 0.014, t * 0.027));
+    vec2 off = dir * 0.035 * grow + (vec2(n1, n2) - 0.5) * 0.09 * (0.4 + grow) + (vec2(w1, w2) - 0.5) * 0.12 * uIntro;
     vec2 su = uv - off;
+    float rad = 0.006 + 0.012 * grow;
     vec4 a0 = texture2D(uTex, su);
-    vec4 a1 = texture2D(uTex, su - dir * 0.012 * grow);
-    vec4 a2 = texture2D(uTex, su + vec2(-dir.y, dir.x) * 0.008);
-    float ink = (pig(a0.rgb) * a0.a * 0.5 + pig(a1.rgb) * a1.a * 0.3 + pig(a2.rgb) * a2.a * 0.2);
-    vec3 inkCol = (a0.rgb * 0.5 + a1.rgb * 0.3 + a2.rgb * 0.2);
+    vec4 a1 = texture2D(uTex, su + vec2(rad, 0.0));
+    vec4 a2 = texture2D(uTex, su - vec2(rad, 0.0));
+    vec4 a3 = texture2D(uTex, su + vec2(0.0, rad));
+    vec4 a4 = texture2D(uTex, su - vec2(0.0, rad));
+    vec4 avg = a0 * 0.36 + (a1 + a2 + a3 + a4) * 0.16;
+    // where the displaced spot falls outside the flower, fall back to pale petal
+    vec3 flow = mix(vec3(0.975, 0.962, 0.968), avg.rgb / max(avg.a, 0.001), clamp(avg.a * 1.4, 0.0, 1.0));
+    float ink = pig(flow);
 
-    // soft, feathered edge on the ink front
+    // fine feathering where colour meets white
     float e = fbm(uv * 34.0 + vec2(t * 0.04, -t * 0.03) + seed * 11.0);
-    float m = smoothstep(0.08, 0.5, ink + (e - 0.5) * 0.16);
-
-    // petal with its own pigment lifted out, so the moving ink reads as the colour
-    vec3 base = mix(tex.rgb, vec3(0.975, 0.962, 0.968), smoothstep(0.05, 0.55, p0) * 0.92);
-    vec3 col = mix(base, inkCol, m);
+    float m = smoothstep(0.06, 0.5, ink + (e - 0.5) * 0.14);
+    vec3 col = mix(vec3(0.975, 0.962, 0.968), flow, smoothstep(0.0, 0.25, m) * 0.25 + m * 0.75);
 
     // wing-like fringe along the front: blue outside, warm orange just inside
     float outer = smoothstep(0.02, 0.3, m) * (1.0 - smoothstep(0.3, 0.55, m));
@@ -105,9 +111,9 @@ vec4 shade(vec2 uv, vec2 ptrUv, float seed){
     col = mix(col, vec3(0.32, 0.48, 0.92), outer * 0.13);
     col = mix(col, vec3(1.0, 0.64, 0.34), inner * 0.08);
 
-    // a few pale specks in the deepest ink, like the dots on the wing
+    // a few pale specks in the deepest colour, like the dots on the wing
     vec2 cell = floor(uv * 260.0);
-    float sp = step(0.9975, hash(cell + seed)) * smoothstep(0.85, 1.0, m) * step(0.5, 1.0 - dot(inkCol, vec3(0.333)));
+    float sp = step(0.9975, hash(cell + seed)) * smoothstep(0.85, 1.0, m) * step(0.5, 1.0 - dot(flow, vec3(0.333)));
     col = mix(col, vec3(1.0, 0.97, 0.94), sp * 0.75);
 
     // keep the lip and column as photographed
