@@ -1,0 +1,101 @@
+/* Tokens and text styles mirrored from the Framer project */
+:root {
+    --bg: #0e0d0b;
+    --ink: #ede9e1;
+    --muted: #8a857c;
+    --soft: #b5afa4;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+p,
+h1,
+h2,
+h3 {
+    margin: 0;
+}
+
+a {
+    color: inherit;
+    text-decoration: none;
+}
+
+/* Framer preset "Body" */
+.t-body {
+    font-family: "Inter", system-ui, sans-serif;
+    font-size: 16px;
+    font-weight: 400;
+    letter-spacing: -0.006em;
+    line-height: 1.5em;
+    color: var(--ink);
+    font-feature-settings: "cv03", "cv04", "cv09", "cv11";
+}
+
+/* Framer preset "Label" */
+.t-label {
+    font-family: "Geist Mono", ui-monospace, monospace;
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    line-height: 1.4em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+/* Framer preset "Display Italic" */
+.t-display-italic {
+    font-family: "Newsreader", Georgia, serif;
+    font-size: 100px;
+    font-style: italic;
+    font-weight: 300;
+    letter-spacing: -0.02em;
+    line-height: 0.98em;
+    color: var(--ink);
+}
+
+/* Framer link preset "Nav link" */
+.nav-link {
+    color: var(--ink);
+    transition: color 0.2s cubic-bezier(0.44, 0, 0.56, 1);
+}
+.nav-link:hover {
+    color: var(--muted);
+}
+
+/* Framer component "CTA / Rectangle": filled, inverts to outline on hover and press */
+.cta-rect {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 15px 24px;
+    border: 1px solid var(--ink);
+    background: var(--ink);
+    cursor: pointer;
+    transition: background-color 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), color 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cta-rect .t-label {
+    color: rgb(14, 13, 11);
+    transition: color 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cta-rect:hover,
+.cta-rect:active {
+    background: var(--bg);
+}
+.cta-rect:hover .t-label,
+.cta-rect:active .t-label {
+    color: rgb(237, 233, 225);
+}
