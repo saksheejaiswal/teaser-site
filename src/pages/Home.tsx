@@ -7,6 +7,7 @@ import MoonLoader from "../framer-code/MoonLoader"
 import SmoothScroll from "../framer-code/SmoothScroll"
 import { withFadeBeforeWork, withFooterReveal, withScaleInRight } from "../framer-code/HeroFade"
 import { homeProjects } from "../data/projects"
+import Grain, { useGrainTile } from "../components/Grain"
 
 // A plain element that accepts a ref and style, so Framer code overrides can wrap it.
 const Div = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>((p, ref) => <div ref={ref} {...p} />)
@@ -18,6 +19,7 @@ const Headline = withScaleInRight(H2)
 
 
 export default function Home() {
+    const grainUrl = useGrainTile()
     const toWork = (e: React.MouseEvent) => {
         const work = document.getElementById("work")
         if (!work) return
@@ -60,9 +62,10 @@ export default function Home() {
                         seed={7}
                         weight={0.6}
                         artColor="#EDE9E1"
+                        showFocus={true}
                     />
                 </div>
-                <HeroMeta style={{ position: "relative", zIndex: 1, width: "100%", display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
+                <HeroMeta style={{ position: "relative", zIndex: 1, width: "100%", pointerEvents: "none", display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
                     <div style={{ flex: "1 0 0", display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
                         <p className="t-body">Based in Bengaluru</p>
                     </div>
@@ -87,6 +90,9 @@ export default function Home() {
                     ctaLabel="View project"
                     heading="Selected works"
                     previewIndex={0}
+                    mediaBlur={70}
+                    mediaGrain={0.35}
+                    grainUrl={grainUrl}
                 />
             </section>
 
@@ -136,6 +142,7 @@ export default function Home() {
             </Footer>
 
             {/* Site-wide pieces */}
+            <Grain opacity={0.09} />
             <div style={{ position: "fixed", left: 0, top: 0, zIndex: 10 }}>
                 <StarCursor color="#EDE9E1" fontFamily="Geist Mono, ui-monospace, monospace" size={28} hoverSize={16} />
             </div>

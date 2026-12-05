@@ -1,6 +1,6 @@
 import * as React from "react"
 import { addPropertyControls, ControlType, RenderTarget } from "framer"
-import { arrangement, bakeGrains, drawFlowers, makeFlower, thinkerGrains, type Flower } from "./hiddenArt"
+import { bakeIris, blurLevels } from "./irisArt"
 
 type Pt = [number, number]
 type Shape = { cx: number; cy: number; scale: number; nodes: Pt[]; edges: [number, number][] }
@@ -40,6 +40,7 @@ interface Props {
     idleWander: boolean
     seed: number
     artColor: string
+    showFocus: boolean
     style?: React.CSSProperties
 }
 
@@ -60,10 +61,15 @@ const FIELD_BANDS: [number, number][] = [
  * Performance: small stars are pre-rendered into a few depth layers; only bright stars are drawn live.
  */
 export default function ConstellationField(props: Props) {
-    const { background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, artColor, style } = props
+    const { background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, artColor, showFocus, style } = props
     const rootRef = React.useRef<HTMLDivElement>(null)
     const canvasRef = React.useRef<HTMLCanvasElement>(null)
     const isCanvas = RenderTarget.current() === RenderTarget.canvas
+    // Focus ring: target is where the visitor set it, value eases toward it with some weight
+    const focusRef = React.useRef({ value: 0, target: 0 })
+    const ringRef = React.useRef<HTMLDivElement>(null)
+    const rulerRef = React.useRef<HTMLDivElement>(null)
+    const sliderRef = React.useRef<HTMLDivElement>(null)
 
     React.useEffect(() => {
         const root = rootRef.current
@@ -79,16 +85,15 @@ export default function ConstellationField(props: Props) {
         let live: Star[] = []
         let fieldLayers: Layer[] = []
         let hiddenLayer: Layer | null = null
-        // Hidden art, seen only through the scope: baked figure, stems and leaves, plus live flowers
-        let artLayer: HTMLCanvasElement | null = null
+        // Hidden art, seen only through the scope: the eye, in a sharp copy and three blurred copies
+        let irisLevels: HTMLCanvasElement[] = []
+        let irisR = 0
+        let irisDpr = 0
+        // Blurred copies of everything else inside the scope (stars), for defocus. Index 0 is unused.
+        let contentLevels: HTMLCanvasElement[] = []
         const revealAll = typeof location !== "undefined" && new URLSearchParams(location.search).has("reveal")
-        let flowers: Flower[] = []
-        // Flowers near the scope are drawn into this small image a few times a second, then copied every frame
-        const flowerCanvas = document.createElement("canvas")
-        const flowerCtx = flowerCanvas.getContext("2d")
-        const fl = { x: 0, y: 0, size: 0, cx: -1e9, cy: -1e9, frame: 0 }
-        const FL_MARGIN = 90
-        const pointer = { cx: -9999, cy: -9999, last: -1e9, touch: false }
+        const focus = focusRef.current
+        const pointer = { cx: -9999, cy: -9999, last: -1e9, touch: false, frozen: false }
         const scope = { x: 0, y: 0, vx: 0, vy: 0, ready: false, speed: 0, focus: isCanvas ? 1 : 0 }
         let inside = false
         let raf = 0
@@ -132,29 +137,27 @@ export default function ConstellationField(props: Props) {
         }
 
         const makeArt = () => {
-            const rand = mulberry32(seed * 31 + 5)
-            const still: number[] = []
-            flowers = []
-            // Three ikebana arrangements and a few loose blossoms, kept clear of the thinker
-            arrangement(rand, w * 0.13, h * 0.94, h * 0.6, 1, still, flowers)
-            arrangement(rand, w * 0.4, h * 0.5, h * 0.3, -1, still, flowers)
-            arrangement(rand, w * 0.93, h * 0.42, h * 0.32, -1, still, flowers)
-            const loose: [number, number][] = [[0.34, 0.83], [0.47, 0.16], [0.07, 0.2], [0.85, 0.82], [0.27, 0.36], [0.97, 0.66]]
-            for (const [fx, fy] of loose) flowers.push(makeFlower(rand, fx * w, fy * h, h * (0.035 + rand() * 0.02), (rand() - 0.5) * 1.2))
-            const c = document.createElement("canvas")
+            // The eye is expensive to draw, so it is only redrawn when the size changes noticeably
+            const Ri = Math.min(w, h) * 0.42
+            if (!irisLevels.length || irisDpr !== dpr || Math.abs(Ri - irisR) / irisR > 0.08) {
+                irisR = Ri
+                irisDpr = dpr
+                irisLevels = blurLevels(bakeIris(mulberry32(seed * 31 + 5), Ri, dpr, artColor), [3, 2, 2])
+            }
+            // Stars inside the scope, flattened at a third of the resolution, then halved twice more
             const lw = w + depth * 2
             const lh = h + depth * 2
-            c.width = Math.max(1, Math.round(lw * dpr))
-            c.height = Math.max(1, Math.round(lh * dpr))
-            const lc = c.getContext("2d")
-            if (lc) {
-                lc.setTransform(dpr, 0, 0, dpr, 0, 0)
-                bakeGrains(lc, still, depth, depth, artColor)
-                // The thinker, seated on the right
-                bakeGrains(lc, thinkerGrains(rand, h * 0.72), w * 0.66 + depth, h * 0.95 + depth, artColor)
+            const base = document.createElement("canvas")
+            base.width = Math.max(1, Math.round((lw * dpr) / 3))
+            base.height = Math.max(1, Math.round((lh * dpr) / 3))
+            const bc = base.getContext("2d")
+            if (bc) {
+                bc.imageSmoothingQuality = "high"
+                for (const L of fieldLayers) bc.drawImage(L.canvas, 0, 0, base.width, base.height)
+                if (hiddenLayer) bc.drawImage(hiddenLayer.canvas, 0, 0, base.width, base.height)
             }
-            artLayer = c
-            // Flower grains are stored in field coordinates; the layer is offset by depth
+            const lv = blurLevels(base, [2, 2])
+            contentLevels = [base, lv[0], lv[1], lv[2]]
         }
 
         const build = () => {
@@ -199,6 +202,9 @@ export default function ConstellationField(props: Props) {
 
         const draw = (now: number, dt: number) => {
             const t = now / 1000
+            // The focus ring turns with some resistance, like a real focuser
+            focus.value += (focus.target - focus.value) * (1 - Math.exp(-dt / 140))
+            if (Math.abs(focus.target - focus.value) < 0.0005) focus.value = focus.target
             // One layout read per frame
             const cr = canvas.getBoundingClientRect()
 
@@ -208,7 +214,7 @@ export default function ConstellationField(props: Props) {
             if (!isCanvas && pointer.last > 0) {
                 const fx = (pointer.cx - cr.left) / Math.max(1, cr.width)
                 const fy = (pointer.cy - cr.top) / Math.max(1, cr.height)
-                if (!pointer.touch) setInside(fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1)
+                if (!pointer.touch && !pointer.frozen) setInside(fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1)
                 px = clamp01(fx) * w
                 py = clamp01(fy) * h
             } else if (!isCanvas && idleWander && !reduce) {
@@ -264,6 +270,9 @@ export default function ConstellationField(props: Props) {
             const ex = exit * exit * (3 - 2 * exit)
             const fade = 1 - Math.min(1, ex * 1.6)
             const R = Math.max(2, baseR * (1 - 0.9 * ex))
+            if (ringRef.current) ringRef.current.style.opacity = String(fade)
+            if (rulerRef.current) rulerRef.current.style.transform = "translate3d(" + (-200 + focus.value * 90).toFixed(2) + "px,0,0)"
+            if (sliderRef.current) sliderRef.current.setAttribute("aria-valuenow", focus.target.toFixed(2))
 
             // Depth offsets
             const nx = reduce ? 0 : (sx - w / 2) / (w / 2)
@@ -273,12 +282,13 @@ export default function ConstellationField(props: Props) {
             const lw = w + depth * 2
             const lh = h + depth * 2
 
-            const drawField = (boost: number) => {
+            const drawField = (boost: number, mult = 1) => {
+                ctx.globalAlpha = mult
                 for (const L of fieldLayers) ctx.drawImage(L.canvas, -depth + ofx(L.z), -depth + ofy(L.z), lw, lh)
                 ctx.fillStyle = starColor
                 for (const s of live) {
                     const tw = reduce ? 1 : 0.65 + 0.35 * Math.sin(t * s.sp + s.ph)
-                    ctx.globalAlpha = Math.min(1, s.a * tw * boost)
+                    ctx.globalAlpha = Math.min(1, s.a * tw * boost) * mult
                     ctx.beginPath()
                     ctx.arc(s.x + ofx(s.z), s.y + ofy(s.z), s.r, 0, Math.PI * 2)
                     ctx.fill()
@@ -314,42 +324,48 @@ export default function ConstellationField(props: Props) {
             ctx.globalAlpha = 0.08
             ctx.fillRect(sx - R, sy - R, R * 2, R * 2)
             ctx.globalAlpha = 1
-            drawField(1.25)
-            if (hiddenLayer && f > 0.01) {
-                ctx.globalAlpha = f
-                ctx.drawImage(hiddenLayer.canvas, -depth + ofx(hiddenLayer.z), -depth + ofy(hiddenLayer.z), lw, lh)
+            // Focus: the ring sets how far the scope is from sharp; moving the scope softens it slightly.
+            // The view crossfades between the sharp drawing and three progressively blurred copies.
+            const defocus = Math.min(1, Math.abs(focus.value) + (1 - f) * 0.18)
+            const m = defocus * 3
+            const i0 = Math.min(3, Math.floor(m))
+            const fr = m - i0
+            const ecx = landX * w + ofx(0.15)
+            const ecy = landY * h + ofy(0.15)
+            const rot = reduce ? 0 : t * 0.012
+            const drawEye = (lv: number, a: number) => {
+                const c = irisLevels[lv]
+                if (!c || a <= 0.002) return
+                const half = irisR * 1.15
+                ctx.save()
+                ctx.globalAlpha = Math.min(1, a)
+                ctx.translate(ecx, ecy)
+                ctx.rotate(rot)
+                ctx.drawImage(c, -half, -half, half * 2, half * 2)
+                ctx.restore()
             }
-            // Hidden art: legible while the scope moves, crisp once it settles
-            const artA = 0.55 + 0.45 * f
-            if (artLayer) {
-                ctx.globalAlpha = artA
-                ctx.drawImage(artLayer, -depth + ofx(0.15), -depth + ofy(0.15), lw, lh)
-                ctx.globalAlpha = 1
-            }
-            if (flowerCtx) {
-                const size = Math.ceil(2 * (R + FL_MARGIN))
-                fl.frame++
-                const moved = Math.hypot(sx - fl.cx, sy - fl.cy) > FL_MARGIN * 0.5
-                if (moved || fl.frame >= 3 || size !== fl.size) {
-                    fl.frame = 0
-                    fl.cx = sx
-                    fl.cy = sy
-                    fl.x = sx - size / 2
-                    fl.y = sy - size / 2
-                    if (size !== fl.size) {
-                        fl.size = size
-                        flowerCanvas.width = Math.round(size * dpr)
-                        flowerCanvas.height = Math.round(size * dpr)
+            const layer = (lv: number, wgt: number) => {
+                if (wgt <= 0.002) return
+                if (lv === 0) {
+                    drawField(1.25, wgt)
+                    if (hiddenLayer && f > 0.01) {
+                        ctx.globalAlpha = f * wgt
+                        ctx.drawImage(hiddenLayer.canvas, -depth + ofx(hiddenLayer.z), -depth + ofy(hiddenLayer.z), lw, lh)
                     }
-                    flowerCtx.setTransform(1, 0, 0, 1, 0, 0)
-                    flowerCtx.clearRect(0, 0, flowerCanvas.width, flowerCanvas.height)
-                    flowerCtx.setTransform(dpr, 0, 0, dpr, -fl.x * dpr, -fl.y * dpr)
-                    drawFlowers(flowerCtx, flowers, t, sx, sy, R + FL_MARGIN, 0, 0, 1, artColor, !!reduce)
+                    drawEye(0, wgt)
+                } else {
+                    // Blurred stars spread their light, so they are lifted a little to stay visible
+                    const c = contentLevels[lv]
+                    if (c) {
+                        ctx.globalAlpha = Math.min(1, wgt * (1 + lv * 0.6))
+                        ctx.drawImage(c, -depth + ofx(0.4), -depth + ofy(0.4), lw, lh)
+                    }
+                    drawEye(lv, wgt * (1 + lv * 0.25))
                 }
-                ctx.globalAlpha = artA
-                ctx.drawImage(flowerCanvas, fl.x + ofx(0.15), fl.y + ofy(0.15), fl.size, fl.size)
                 ctx.globalAlpha = 1
             }
+            layer(i0, 1 - fr)
+            if (i0 < 3) layer(i0 + 1, fr)
             if (allPts.length) {
                 ctx.strokeStyle = lineColor
                 ctx.lineWidth = 0.8
@@ -369,9 +385,13 @@ export default function ConstellationField(props: Props) {
             ctx.globalAlpha = 1
 
             // Preview aid: add ?reveal to the URL to see all the hidden art at once
-            if (revealAll) {
-                if (artLayer) ctx.drawImage(artLayer, -depth + ofx(0.15), -depth + ofy(0.15), lw, lh)
-                drawFlowers(ctx, flowers, t, w / 2, h / 2, w + h, ofx(0.15), ofy(0.15), 1, artColor, !!reduce)
+            if (revealAll && irisLevels[0]) {
+                const half = irisR * 1.15
+                ctx.save()
+                ctx.translate(landX * w, landY * h)
+                ctx.rotate(rot)
+                ctx.drawImage(irisLevels[0], -half, -half, half * 2, half * 2)
+                ctx.restore()
             }
 
             // Crosshair across the whole field, broken around the scope
@@ -430,7 +450,7 @@ export default function ConstellationField(props: Props) {
                 const raH = Math.floor(ra)
                 const raM = Math.floor((ra - raH) * 60)
                 const dec = Math.round(90 - (sy / h) * 180)
-                const txt = "RA " + String(raH).padStart(2, "0") + "h " + String(raM).padStart(2, "0") + "m   DEC " + (dec >= 0 ? "+" : "-") + String(Math.abs(dec)).padStart(2, "0") + "°"
+                const txt = "RA " + String(raH).padStart(2, "0") + "h " + String(raM).padStart(2, "0") + "m   DEC " + (dec >= 0 ? "+" : "-") + String(Math.abs(dec)).padStart(2, "0") + "°   FOCUS " + (focus.value >= 0 ? "+" : "−") + Math.abs(focus.value).toFixed(2)
                 ctx.globalAlpha = 0.6 * reticle * fade
                 ctx.fillStyle = starColor
                 ctx.font = "11px 'Geist Mono', ui-monospace, monospace"
@@ -457,6 +477,14 @@ export default function ConstellationField(props: Props) {
 
         // Input handlers only record the position; all layout reads happen once per frame in draw()
         const onMove = (e: PointerEvent) => {
+            // Over the focus ring the scope holds still, and the normal cursor comes back
+            const tgt = e.target as Element | null
+            if (tgt && tgt.closest && tgt.closest("[data-scope-ignore]")) {
+                pointer.frozen = true
+                setInside(false)
+                return
+            }
+            pointer.frozen = false
             pointer.cx = e.clientX
             pointer.cy = e.clientY
             pointer.touch = e.pointerType === "touch"
@@ -465,6 +493,8 @@ export default function ConstellationField(props: Props) {
         const onTouch = (e: TouchEvent) => {
             const tch = e.touches[0]
             if (!tch) return
+            const tgt = e.target as Element | null
+            if (tgt && tgt.closest && tgt.closest("[data-scope-ignore]")) return
             pointer.cx = tch.clientX
             pointer.cy = tch.clientY
             pointer.touch = true
@@ -493,6 +523,13 @@ export default function ConstellationField(props: Props) {
             }
         })
         io.observe(root)
+        const onKey = (e: KeyboardEvent) => {
+            const el = document.activeElement as HTMLElement | null
+            if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return
+            if (e.key === "[") focus.target = Math.max(-1, focus.target - 0.1)
+            else if (e.key === "]") focus.target = Math.min(1, focus.target + 0.1)
+        }
+        window.addEventListener("keydown", onKey)
         window.addEventListener("pointermove", onMove, { passive: true })
         // Browsers fire "over" events when the element under a still cursor changes (e.g. the loader lifting),
         // which gives the cursor position without waiting for the first mouse move
@@ -506,6 +543,7 @@ export default function ConstellationField(props: Props) {
             ro.disconnect()
             io.disconnect()
             setInside(false)
+            window.removeEventListener("keydown", onKey)
             window.removeEventListener("pointermove", onMove)
             window.removeEventListener("pointerover", onMove)
             window.removeEventListener("touchstart", onTouch)
@@ -513,9 +551,82 @@ export default function ConstellationField(props: Props) {
         }
     }, [background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, artColor, isCanvas])
 
+    const nudge = (d: number) => {
+        const f = focusRef.current
+        f.target = Math.min(1, Math.max(-1, f.target + d))
+    }
+    // Drag the ruler sideways to turn the focus; double-click to snap back to sharp
+    const onRulerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        const el = e.currentTarget
+        el.setPointerCapture(e.pointerId)
+        const startX = e.clientX
+        const start = focusRef.current.target
+        const move = (ev: PointerEvent) => {
+            focusRef.current.target = Math.min(1, Math.max(-1, start + (ev.clientX - startX) / 90))
+        }
+        const up = () => {
+            el.removeEventListener("pointermove", move)
+            el.removeEventListener("pointerup", up)
+            el.removeEventListener("pointercancel", up)
+        }
+        el.addEventListener("pointermove", move)
+        el.addEventListener("pointerup", up)
+        el.addEventListener("pointercancel", up)
+    }
+    const onRulerKey = (e: React.KeyboardEvent) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowDown") nudge(-0.05)
+        else if (e.key === "ArrowRight" || e.key === "ArrowUp") nudge(0.05)
+        else if (e.key === "Home" || e.key === "0") focusRef.current.target = 0
+        else return
+        e.preventDefault()
+    }
+    const mono: React.CSSProperties = { fontFamily: "'Geist Mono', ui-monospace, monospace", fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase", lineHeight: 1.4 }
+    const btn: React.CSSProperties = { ...mono, background: "none", border: "none", padding: "4px 6px", color: starColor, cursor: "pointer", fontSize: 14, lineHeight: 1 }
+
     return (
-        <div ref={rootRef} data-scope-field="" aria-hidden="true" style={{ ...style, position: "relative", width: "100%", height: "100%", minHeight: 200, overflow: "hidden", background }}>
-            <canvas ref={canvasRef} style={{ position: "absolute", inset: 0, display: "block", pointerEvents: "none" }} />
+        <div ref={rootRef} data-scope-field="" style={{ ...style, position: "relative", width: "100%", height: "100%", minHeight: 200, overflow: "hidden", background }}>
+            <canvas ref={canvasRef} aria-hidden="true" style={{ position: "absolute", inset: 0, display: "block", pointerEvents: "none" }} />
+            {showFocus && !isCanvas ? (
+                <div ref={ringRef} data-scope-ignore="" style={{ position: "absolute", left: "50%", bottom: 26, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 10, zIndex: 2, color: starColor }}>
+                    <span style={{ ...mono, color: "#8A857C", marginRight: 6 }}>Focus</span>
+                    <button type="button" aria-label="Turn focus left" onClick={() => nudge(-0.15)} style={btn}>
+                        −
+                    </button>
+                    <div
+                        ref={sliderRef}
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="Scope focus"
+                        aria-valuemin={-1}
+                        aria-valuemax={1}
+                        aria-valuenow={0}
+                        data-cursor="hover"
+                        onPointerDown={onRulerDown}
+                        onDoubleClick={() => (focusRef.current.target = 0)}
+                        onKeyDown={onRulerKey}
+                        style={{ position: "relative", width: 168, height: 22, overflow: "hidden", cursor: "ew-resize", touchAction: "none", outline: "none", maskImage: "linear-gradient(to right, transparent, #000 22%, #000 78%, transparent)", WebkitMaskImage: "linear-gradient(to right, transparent, #000 22%, #000 78%, transparent)" }}
+                    >
+                        <div
+                            ref={rulerRef}
+                            style={{
+                                position: "absolute",
+                                left: 0,
+                                top: 4,
+                                width: 568,
+                                height: 14,
+                                transform: "translate3d(-200px,0,0)",
+                                willChange: "transform",
+                                background:
+                                    "repeating-linear-gradient(90deg, rgba(237,233,225,0.75) 0 1px, transparent 1px 45px) 0 0 / 100% 14px no-repeat, repeating-linear-gradient(90deg, rgba(237,233,225,0.35) 0 1px, transparent 1px 9px) 0 5px / 100% 9px no-repeat",
+                            }}
+                        />
+                        <div style={{ position: "absolute", left: "50%", top: 0, width: 1, height: 22, background: starColor }} />
+                    </div>
+                    <button type="button" aria-label="Turn focus right" onClick={() => nudge(0.15)} style={btn}>
+                        +
+                    </button>
+                </div>
+            ) : null}
         </div>
     )
 }
@@ -539,6 +650,7 @@ ConstellationField.defaultProps = {
     seed: 7,
     weight: 0.6,
     artColor: "#EDE9E1",
+    showFocus: true,
 }
 
 addPropertyControls(ConstellationField, {

@@ -3,8 +3,14 @@ import type { Project } from "../framer-code/ProjectStack"
 // Images are served from Framer's asset host for now.
 const img = (file: string) => "https://framerusercontent.com/images/" + file
 
+// Project links and buttons are switched off for now. Set to true to bring them back.
+const LINKS_ON = false
+
+// Images load small: they are shown heavily blurred, so detail would be wasted bandwidth.
+const small = (p: Project): Project => (p.image ? { ...p, image: { ...p.image, src: p.image.src + "?scale-down-to=512" } } : p)
+
 // Content of the Home page "Project Stack" instance in Framer, in the same order.
-export const homeProjects: Project[] = [
+const allProjects: Project[] = [
     {
         title: "Async Learning Gamification",
         line: "A visual progress system for ALLEN Digital’s Async self-study platform, built for Grades 6 to 8.",
@@ -62,3 +68,5 @@ export const homeProjects: Project[] = [
         cta: "View archive",
     },
 ]
+
+export const homeProjects: Project[] = allProjects.map((p) => small(LINKS_ON ? p : { ...p, link: undefined, cta: undefined }))

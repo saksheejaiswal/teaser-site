@@ -28,6 +28,9 @@ interface Props {
     ctaLabel: string
     heading: string
     previewIndex: number
+    mediaBlur: number
+    mediaGrain: number
+    grainUrl?: string | null
     style?: React.CSSProperties
 }
 
@@ -68,7 +71,7 @@ function band(d: number, h: number, P: number): [number, number] {
  * at the top and bottom edges, and scrolling wipes the next project up into place.
  */
 export default function ProjectStack(props: Props) {
-    const { projects, stepHeight, snap, peek, textColor, mutedColor, titleFont, labelFont, ctaLabel, heading, previewIndex, style } = props
+    const { projects, stepHeight, snap, peek, textColor, mutedColor, titleFont, labelFont, ctaLabel, heading, previewIndex, mediaBlur, mediaGrain, grainUrl, style } = props
     const list = projects && projects.length ? projects : []
     const n = list.length
     const isCanvas = RenderTarget.current() === RenderTarget.canvas
@@ -278,10 +281,13 @@ export default function ProjectStack(props: Props) {
                     const par = d * h * 0.12
                     const textOpacity = clamp(1 - ad * 1.6, 0, 1)
                     const isActive = ad < 0.5
+                    // Heavy blur leaves only the image's colours, as a soft gradient. Scaled up so the
+                    // blurred edges stay outside the panel.
+                    const blurStyle: React.CSSProperties = mediaBlur > 0 ? { filter: "blur(" + mediaBlur + "px) saturate(1.15)", transform: "scale(1.35)", willChange: "transform" } : {}
                     const media = p.video && ad < 1 ? (
-                        <video src={p.video} muted loop playsInline autoPlay style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                        <video src={p.video} muted loop playsInline autoPlay style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", ...blurStyle }} />
                     ) : p.image?.src ? (
-                        <img src={p.image.src} alt={p.image.alt || p.title} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                        <img src={p.image.src} alt={p.image.alt || p.title} decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", ...blurStyle }} />
                     ) : null
                     const label: React.CSSProperties = { position: "absolute", left: colX, fontFamily: "Inter, system-ui, sans-serif", fontSize: 15, lineHeight: 1.4, color: textColor, whiteSpace: "nowrap" }
                     return (
@@ -294,6 +300,7 @@ export default function ProjectStack(props: Props) {
                             <div style={{ position: "absolute", left: 0, right: 0, top: -h * 0.15, bottom: -h * 0.15, transform: "translate3d(0," + par + "px,0)", willChange: "transform" }}>
                                 {media}
                             </div>
+                            {grainUrl && mediaGrain > 0 ? <div aria-hidden="true" style={{ position: "absolute", inset: 0, backgroundImage: "url(" + grainUrl + ")", backgroundSize: "160px 160px", mixBlendMode: "overlay", opacity: mediaGrain, pointerEvents: "none" }} /> : null}
                             <div style={{ position: "absolute", inset: 0, background: "#000", opacity: dim, pointerEvents: "none" }} />
                             <div style={{ position: "absolute", left: 0, right: 0, top: lineY - 140, bottom: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.5))", opacity: textOpacity * textIn, pointerEvents: "none" }} />
 
@@ -421,6 +428,8 @@ ProjectStack.defaultProps = {
     ctaLabel: "View project",
     heading: "Selected works",
     previewIndex: 0,
+    mediaBlur: 0,
+    mediaGrain: 0,
 }
 
 addPropertyControls(ProjectStack, {
