@@ -138,7 +138,7 @@ export default function ConstellationField(props: Props) {
 
         const makeArt = () => {
             // The eye is expensive to draw, so it is only redrawn when the size changes noticeably
-            const Ri = Math.min(w, h) * 0.42
+            const Ri = Math.min(w, h) * 0.26
             if (!irisLevels.length || irisDpr !== dpr || Math.abs(Ri - irisR) / irisR > 0.08) {
                 irisR = Ri
                 irisDpr = dpr
@@ -332,7 +332,7 @@ export default function ConstellationField(props: Props) {
             const fr = m - i0
             const ecx = landX * w + ofx(0.15)
             const ecy = landY * h + ofy(0.15)
-            const rot = reduce ? 0 : t * 0.012
+            const rot = reduce ? 0 : t * 0.22
             const drawEye = (lv: number, a: number) => {
                 const c = irisLevels[lv]
                 if (!c || a <= 0.002) return
