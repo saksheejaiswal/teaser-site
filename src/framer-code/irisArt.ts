@@ -14,7 +14,7 @@ function flow(x: number, y: number, s: number) {
 }
 
 // Draws the eye centred in a square canvas of side 2 * (Ri * 1.15) css px.
-export function bakeIris(rand: Rand, Ri: number, dpr: number, color: string): HTMLCanvasElement {
+export function bakeIris(rand: Rand, Ri: number, dpr: number, color: string, detail = 1): HTMLCanvasElement {
     const half = Ri * 1.15
     const c = document.createElement("canvas")
     c.width = Math.round(half * 2 * dpr)
@@ -43,8 +43,8 @@ export function bakeIris(rand: Rand, Ri: number, dpr: number, color: string): HT
     // the rim, so fibres start straight at the pupil and tangle near the edge. Brightness changes along
     // the strand in short runs, which gives the patchy, lit-from-within look.
     const strand = (a0: number, rStart: number, rEnd: number, alpha: number, width: number, curl: number) => {
-        const step = Math.max(1.2, Ri * 0.006)
-        ctx.lineWidth = width
+        const step = Math.max(0.8, Ri * 0.006)
+        ctx.lineWidth = width / detail
         let r = rStart
         let px = 0
         let py = 0
@@ -83,7 +83,8 @@ export function bakeIris(rand: Rand, Ri: number, dpr: number, color: string): HT
     // Ragged outer edge: each angle ends at its own radius
     const edge = (a: number) => Ri * (0.86 + 0.1 * flow(Math.cos(a) * 3, Math.sin(a) * 3, seedS + 4) + 0.04 * Math.sin(a * 7 + seedS))
 
-    const scale = Math.pow(Ri / 320, 2)
+    // detail > 1 when the eye is shown magnified: more strands so it holds up up close
+    const scale = Math.pow((Ri * detail) / 320, 2)
     // Fine radial hairs around the pupil (the collarette)
     const fine = Math.round(2600 * scale)
     for (let i = 0; i < fine; i++) {

@@ -48,6 +48,11 @@ type Star = { x: number; y: number; r: number; a: number; ph: number; sp: number
 type Layer = { canvas: HTMLCanvasElement; z: number }
 
 // Depth bands for the pre-rendered field. Each band moves as one image.
+// Blur steps inside the scope: 0 is sharp, 4 is the softest
+const MAX_LEVEL = 4
+// The scope magnifies what it looks at
+const MAG = 1.7
+
 const FIELD_BANDS: [number, number][] = [
     [0.25, 0.5],
     [0.5, 0.75],
@@ -138,11 +143,11 @@ export default function ConstellationField(props: Props) {
 
         const makeArt = () => {
             // The eye is expensive to draw, so it is only redrawn when the size changes noticeably
-            const Ri = Math.min(w, h) * 0.26
+            const Ri = Math.min(w, h) * 0.1
             if (!irisLevels.length || irisDpr !== dpr || Math.abs(Ri - irisR) / irisR > 0.08) {
                 irisR = Ri
                 irisDpr = dpr
-                irisLevels = blurLevels(bakeIris(mulberry32(seed * 31 + 5), Ri, dpr, artColor), [3, 2, 2])
+                irisLevels = blurLevels(bakeIris(mulberry32(seed * 31 + 5), Ri, dpr * MAG, artColor, MAG), [4, 2, 2, 2])
             }
             // Stars inside the scope, flattened at a third of the resolution, then halved twice more
             const lw = w + depth * 2
@@ -156,8 +161,8 @@ export default function ConstellationField(props: Props) {
                 for (const L of fieldLayers) bc.drawImage(L.canvas, 0, 0, base.width, base.height)
                 if (hiddenLayer) bc.drawImage(hiddenLayer.canvas, 0, 0, base.width, base.height)
             }
-            const lv = blurLevels(base, [2, 2])
-            contentLevels = [base, lv[0], lv[1], lv[2]]
+            const lv = blurLevels(base, [2, 2, 2])
+            contentLevels = [base, lv[0], lv[1], lv[2], lv[3]]
         }
 
         const build = () => {
@@ -324,15 +329,24 @@ export default function ConstellationField(props: Props) {
             ctx.globalAlpha = 0.08
             ctx.fillRect(sx - R, sy - R, R * 2, R * 2)
             ctx.globalAlpha = 1
+            // A real eyepiece: the view inside is magnified about the scope's centre, so a small move of the
+            // scope sweeps the sky past quickly, and it carries a faint tremor that grows while the scope moves.
+            const shake = reduce ? 0 : 0.35 + Math.min(1.5, scope.speed * 3)
+            const jx = (Math.sin(t * 7.3) * 0.6 + Math.sin(t * 13.1 + 1.7) * 0.4) * shake
+            const jy = (Math.sin(t * 6.1 + 0.9) * 0.6 + Math.sin(t * 11.7 + 2.3) * 0.4) * shake
+            ctx.save()
+            ctx.translate(sx + jx, sy + jy)
+            ctx.scale(MAG, MAG)
+            ctx.translate(-sx, -sy)
             // Focus: the ring sets how far the scope is from sharp; moving the scope softens it slightly.
             // The view crossfades between the sharp drawing and three progressively blurred copies.
             const defocus = Math.min(1, Math.abs(focus.value) + (1 - f) * 0.18)
-            const m = defocus * 3
-            const i0 = Math.min(3, Math.floor(m))
+            const m = defocus * MAX_LEVEL
+            const i0 = Math.min(MAX_LEVEL, Math.floor(m))
             const fr = m - i0
             const ecx = landX * w + ofx(0.15)
             const ecy = landY * h + ofy(0.15)
-            const rot = reduce ? 0 : t * 0.22
+            const rot = reduce ? 0 : t * 0.07
             const drawEye = (lv: number, a: number) => {
                 const c = irisLevels[lv]
                 if (!c || a <= 0.002) return
@@ -357,15 +371,23 @@ export default function ConstellationField(props: Props) {
                     // Blurred stars spread their light, so they are lifted a little to stay visible
                     const c = contentLevels[lv]
                     if (c) {
-                        ctx.globalAlpha = Math.min(1, wgt * (1 + lv * 0.6))
+                        ctx.globalAlpha = Math.min(1, wgt * (1 + lv * 0.5))
                         ctx.drawImage(c, -depth + ofx(0.4), -depth + ofy(0.4), lw, lh)
                     }
-                    drawEye(lv, wgt * (1 + lv * 0.25))
+                    drawEye(lv, wgt * (1 + lv * 0.2))
                 }
                 ctx.globalAlpha = 1
             }
             layer(i0, 1 - fr)
-            if (i0 < 3) layer(i0 + 1, fr)
+            if (i0 < MAX_LEVEL) layer(i0 + 1, fr)
+            ctx.restore()
+            // Eyepiece vignette: the view darkens toward the rim
+            const vg = ctx.createRadialGradient(sx, sy, R * 0.55, sx, sy, R)
+            vg.addColorStop(0, "rgba(0,0,0,0)")
+            vg.addColorStop(1, "rgba(0,0,0,0.6)")
+            ctx.globalAlpha = 1
+            ctx.fillStyle = vg
+            ctx.fillRect(sx - R, sy - R, R * 2, R * 2)
             if (allPts.length) {
                 ctx.strokeStyle = lineColor
                 ctx.lineWidth = 0.8
