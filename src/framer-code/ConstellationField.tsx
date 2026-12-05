@@ -1,5 +1,6 @@
 import * as React from "react"
 import { addPropertyControls, ControlType, RenderTarget } from "framer"
+import { arrangement, bakeGrains, drawFlowers, makeFlower, thinkerGrains, type Flower } from "./hiddenArt"
 
 type Pt = [number, number]
 type Shape = { cx: number; cy: number; scale: number; nodes: Pt[]; edges: [number, number][] }
@@ -38,21 +39,9 @@ interface Props {
     readout: boolean
     idleWander: boolean
     seed: number
-    birds: number
-    birdSize: number
-    birdColor: string
+    artColor: string
     style?: React.CSSProperties
 }
-
-// ASCII bird, two lines per frame: wings up, level, down, level
-const BIRD_FRAMES: string[][] = [
-    ["\\     /", " \\_v_/ "],
-    ["       ", "~~~v~~~"],
-    ["  _v_  ", " /   \\ "],
-    ["       ", "~~~v~~~"],
-]
-type Bird = { x: number; y: number; z: number; dir: 1 | -1; speed: number; phase: number; flap: number; bobA: number; bobF: number; size: number }
-type Sprite = { canvas: HTMLCanvasElement; w: number; h: number }
 
 type Star = { x: number; y: number; r: number; a: number; ph: number; sp: number; z: number }
 type Layer = { canvas: HTMLCanvasElement; z: number }
@@ -71,7 +60,7 @@ const FIELD_BANDS: [number, number][] = [
  * Performance: small stars are pre-rendered into a few depth layers; only bright stars are drawn live.
  */
 export default function ConstellationField(props: Props) {
-    const { background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, birds, birdSize, birdColor, style } = props
+    const { background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, artColor, style } = props
     const rootRef = React.useRef<HTMLDivElement>(null)
     const canvasRef = React.useRef<HTMLCanvasElement>(null)
     const isCanvas = RenderTarget.current() === RenderTarget.canvas
@@ -90,9 +79,15 @@ export default function ConstellationField(props: Props) {
         let live: Star[] = []
         let fieldLayers: Layer[] = []
         let hiddenLayer: Layer | null = null
-        let flock: Bird[] = []
-        // Pre-rendered bird frames per size, so each frame only copies small images
-        let sprites: Map<number, Sprite[]> = new Map()
+        // Hidden art, seen only through the scope: baked figure, stems and leaves, plus live flowers
+        let artLayer: HTMLCanvasElement | null = null
+        const revealAll = typeof location !== "undefined" && new URLSearchParams(location.search).has("reveal")
+        let flowers: Flower[] = []
+        // Flowers near the scope are drawn into this small image a few times a second, then copied every frame
+        const flowerCanvas = document.createElement("canvas")
+        const flowerCtx = flowerCanvas.getContext("2d")
+        const fl = { x: 0, y: 0, size: 0, cx: -1e9, cy: -1e9, frame: 0 }
+        const FL_MARGIN = 90
         const pointer = { cx: -9999, cy: -9999, last: -1e9, touch: false }
         const scope = { x: 0, y: 0, vx: 0, vy: 0, ready: false, speed: 0, focus: isCanvas ? 1 : 0 }
         let inside = false
@@ -136,57 +131,31 @@ export default function ConstellationField(props: Props) {
             return { canvas: c, z }
         }
 
-        // ASCII birds: each size gets its own pre-rendered frames, drawn once at device resolution
-        const sizeOf = (z: number) => Math.round(birdSize * (0.7 + 0.6 * z))
-        const makeSprites = () => {
-            sprites = new Map()
-            for (const b of flock) {
-                const s = b.size
-                if (sprites.has(s)) continue
-                const frames = BIRD_FRAMES.map((lines) => {
-                    const c = document.createElement("canvas")
-                    const cw = Math.ceil(s * 0.62 * 7 + 4)
-                    const ch = Math.ceil(s * 1.1 * 2 + 4)
-                    c.width = Math.round(cw * dpr)
-                    c.height = Math.round(ch * dpr)
-                    const lc = c.getContext("2d")
-                    if (lc) {
-                        lc.setTransform(dpr, 0, 0, dpr, 0, 0)
-                        lc.font = "300 " + s + "px 'Geist Mono', ui-monospace, monospace"
-                        lc.fillStyle = birdColor
-                        lc.textAlign = "center"
-                        lc.textBaseline = "top"
-                        lines.forEach((ln, i) => lc.fillText(ln, cw / 2, 2 + i * s * 1.1))
-                    }
-                    return { canvas: c, w: cw, h: ch }
-                })
-                sprites.set(s, frames)
+        const makeArt = () => {
+            const rand = mulberry32(seed * 31 + 5)
+            const still: number[] = []
+            flowers = []
+            // Three ikebana arrangements and a few loose blossoms, kept clear of the thinker
+            arrangement(rand, w * 0.13, h * 0.94, h * 0.6, 1, still, flowers)
+            arrangement(rand, w * 0.4, h * 0.5, h * 0.3, -1, still, flowers)
+            arrangement(rand, w * 0.93, h * 0.42, h * 0.32, -1, still, flowers)
+            const loose: [number, number][] = [[0.34, 0.83], [0.47, 0.16], [0.07, 0.2], [0.85, 0.82], [0.27, 0.36], [0.97, 0.66]]
+            for (const [fx, fy] of loose) flowers.push(makeFlower(rand, fx * w, fy * h, h * (0.035 + rand() * 0.02), (rand() - 0.5) * 1.2))
+            const c = document.createElement("canvas")
+            const lw = w + depth * 2
+            const lh = h + depth * 2
+            c.width = Math.max(1, Math.round(lw * dpr))
+            c.height = Math.max(1, Math.round(lh * dpr))
+            const lc = c.getContext("2d")
+            if (lc) {
+                lc.setTransform(dpr, 0, 0, dpr, 0, 0)
+                bakeGrains(lc, still, depth, depth, artColor)
+                // The thinker, seated on the right
+                bakeGrains(lc, thinkerGrains(rand, h * 0.72), w * 0.66 + depth, h * 0.95 + depth, artColor)
             }
+            artLayer = c
+            // Flower grains are stored in field coordinates; the layer is offset by depth
         }
-        const spawnBird = (b: Bird | null, anywhere: boolean): Bird => {
-            const z = 0.15 + Math.random() * 0.85
-            const dir: 1 | -1 = Math.random() < 0.7 ? 1 : -1
-            const bird: Bird = b || ({} as Bird)
-            bird.z = z
-            bird.dir = dir
-            bird.size = sizeOf(z)
-            // Nearer birds move faster and flap slower
-            bird.speed = 22 + 46 * z + Math.random() * 10
-            bird.flap = 2.4 - 0.9 * z + Math.random() * 0.6
-            bird.phase = Math.random() * 10
-            bird.bobA = 4 + Math.random() * 10
-            bird.bobF = 0.25 + Math.random() * 0.35
-            bird.y = h * (0.08 + Math.random() * 0.8)
-            const pad = bird.size * 5
-            bird.x = anywhere ? Math.random() * w : dir === 1 ? -pad : w + pad
-            return bird
-        }
-        const spawnFlock = () => {
-            flock = Array.from({ length: Math.max(0, Math.round(birds)) }, () => spawnBird(null, true))
-            makeSprites()
-        }
-        const fontSet = (document as any).fonts
-        if (fontSet && fontSet.load) fontSet.load("300 14px 'Geist Mono'").then(() => w && makeSprites()).catch(() => {})
 
         const build = () => {
             // Layout size, not the on-screen size: previews and zoom can scale the page with a transform
@@ -214,8 +183,7 @@ export default function ConstellationField(props: Props) {
             const quiet = field.filter((s) => s.r <= 1.05)
             fieldLayers = FIELD_BANDS.map(([lo, hi]) => makeLayer(quiet.filter((s) => s.z >= lo && (s.z < hi || hi === 1)), (lo + hi) / 2))
             hiddenLayer = makeLayer(hidden, 0.2)
-            if (flock.length !== Math.round(birds) || !flock.length) spawnFlock()
-            else makeSprites()
+            makeArt()
 
             if (!scope.ready) {
                 scope.x = w / 2
@@ -351,6 +319,37 @@ export default function ConstellationField(props: Props) {
                 ctx.globalAlpha = f
                 ctx.drawImage(hiddenLayer.canvas, -depth + ofx(hiddenLayer.z), -depth + ofy(hiddenLayer.z), lw, lh)
             }
+            // Hidden art: legible while the scope moves, crisp once it settles
+            const artA = 0.55 + 0.45 * f
+            if (artLayer) {
+                ctx.globalAlpha = artA
+                ctx.drawImage(artLayer, -depth + ofx(0.15), -depth + ofy(0.15), lw, lh)
+                ctx.globalAlpha = 1
+            }
+            if (flowerCtx) {
+                const size = Math.ceil(2 * (R + FL_MARGIN))
+                fl.frame++
+                const moved = Math.hypot(sx - fl.cx, sy - fl.cy) > FL_MARGIN * 0.5
+                if (moved || fl.frame >= 3 || size !== fl.size) {
+                    fl.frame = 0
+                    fl.cx = sx
+                    fl.cy = sy
+                    fl.x = sx - size / 2
+                    fl.y = sy - size / 2
+                    if (size !== fl.size) {
+                        fl.size = size
+                        flowerCanvas.width = Math.round(size * dpr)
+                        flowerCanvas.height = Math.round(size * dpr)
+                    }
+                    flowerCtx.setTransform(1, 0, 0, 1, 0, 0)
+                    flowerCtx.clearRect(0, 0, flowerCanvas.width, flowerCanvas.height)
+                    flowerCtx.setTransform(dpr, 0, 0, dpr, -fl.x * dpr, -fl.y * dpr)
+                    drawFlowers(flowerCtx, flowers, t, sx, sy, R + FL_MARGIN, 0, 0, 1, artColor, !!reduce)
+                }
+                ctx.globalAlpha = artA
+                ctx.drawImage(flowerCanvas, fl.x + ofx(0.15), fl.y + ofy(0.15), fl.size, fl.size)
+                ctx.globalAlpha = 1
+            }
             if (allPts.length) {
                 ctx.strokeStyle = lineColor
                 ctx.lineWidth = 0.8
@@ -367,33 +366,13 @@ export default function ConstellationField(props: Props) {
             }
             ctx.restore()
 
-            // Birds fly across the whole field, over the scope. Far birds are smaller, slower and dimmer.
-            const ds = isCanvas || reduce ? 0 : dt / 1000
-            for (const b of flock) {
-                b.x += b.dir * b.speed * ds
-                b.phase += b.flap * ds
-                const frames = sprites.get(b.size)
-                if (!frames) continue
-                const sp = frames[Math.floor(b.phase * 4) % frames.length]
-                const pad = sp.w
-                if ((b.dir === 1 && b.x > w + pad) || (b.dir === -1 && b.x < -pad)) {
-                    spawnBird(b, false)
-                    continue
-                }
-                const by = b.y + Math.sin(t * b.bobF * Math.PI * 2 + b.phase * 0.3) * b.bobA
-                const bx = b.x + ofx(b.z * 0.6)
-                ctx.globalAlpha = 0.5 + 0.45 * b.z
-                if (b.dir === 1) ctx.drawImage(sp.canvas, bx - sp.w / 2, by + ofy(b.z * 0.6) - sp.h / 2, sp.w, sp.h)
-                else {
-                    // Mirror so the beak leads the way
-                    ctx.save()
-                    ctx.translate(bx, by + ofy(b.z * 0.6))
-                    ctx.scale(-1, 1)
-                    ctx.drawImage(sp.canvas, -sp.w / 2, -sp.h / 2, sp.w, sp.h)
-                    ctx.restore()
-                }
-            }
             ctx.globalAlpha = 1
+
+            // Preview aid: add ?reveal to the URL to see all the hidden art at once
+            if (revealAll) {
+                if (artLayer) ctx.drawImage(artLayer, -depth + ofx(0.15), -depth + ofy(0.15), lw, lh)
+                drawFlowers(ctx, flowers, t, w / 2, h / 2, w + h, ofx(0.15), ofy(0.15), 1, artColor, !!reduce)
+            }
 
             // Crosshair across the whole field, broken around the scope
             const hx = Math.round(sx) + 0.5
@@ -532,7 +511,7 @@ export default function ConstellationField(props: Props) {
             window.removeEventListener("touchstart", onTouch)
             window.removeEventListener("touchmove", onTouch)
         }
-    }, [background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, birds, birdSize, birdColor, isCanvas])
+    }, [background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, artColor, isCanvas])
 
     return (
         <div ref={rootRef} data-scope-field="" aria-hidden="true" style={{ ...style, position: "relative", width: "100%", height: "100%", minHeight: 200, overflow: "hidden", background }}>
@@ -559,9 +538,7 @@ ConstellationField.defaultProps = {
     idleWander: true,
     seed: 7,
     weight: 0.6,
-    birds: 7,
-    birdSize: 12,
-    birdColor: "#FFFFFF",
+    artColor: "#EDE9E1",
 }
 
 addPropertyControls(ConstellationField, {

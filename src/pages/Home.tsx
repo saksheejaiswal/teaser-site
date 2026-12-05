@@ -59,9 +59,7 @@ export default function Home() {
                         idleWander={true}
                         seed={7}
                         weight={0.6}
-                        birds={7}
-                        birdSize={12}
-                        birdColor="#FFFFFF"
+                        artColor="#EDE9E1"
                     />
                 </div>
                 <HeroMeta style={{ position: "relative", zIndex: 1, width: "100%", display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
