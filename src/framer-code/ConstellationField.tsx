@@ -557,9 +557,10 @@ export default function ConstellationField(props: Props) {
                 const below = sy + R + off + 34 <= h
                 ctx.textBaseline = below ? "top" : "bottom"
                 ctx.fillText(txt, sx, below ? sy + R + off : sy - R - off)
-                if (!grab.used && !pointer.touch) {
-                    ctx.globalAlpha = 0.38 * reticle * fade
-                    ctx.fillText("HOLD AND DRAG TO FOCUS", sx, below ? sy + R + off + 16 : sy - R - off - 16)
+                // Guidance stays on; it steps back a little once the visitor has tried it
+                if (!pointer.touch) {
+                    ctx.globalAlpha = (grab.used ? 0.28 : 0.45) * reticle * fade
+                    ctx.fillText("DRAG AND HOLD TO FOCUS", sx, below ? sy + R + off + 16 : sy - R - off - 16)
                 }
             }
             ctx.globalAlpha = 1
