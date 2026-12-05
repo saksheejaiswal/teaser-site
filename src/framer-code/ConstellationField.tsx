@@ -72,8 +72,6 @@ export default function ConstellationField(props: Props) {
     const isCanvas = RenderTarget.current() === RenderTarget.canvas
     // Focus ring: target is where the visitor set it, value eases toward it with some weight
     const focusRef = React.useRef({ value: 0, target: 0 })
-    const ringRef = React.useRef<HTMLDivElement>(null)
-    const rulerRef = React.useRef<HTMLDivElement>(null)
     const sliderRef = React.useRef<HTMLDivElement>(null)
 
     React.useEffect(() => {
@@ -98,6 +96,10 @@ export default function ConstellationField(props: Props) {
         let contentLevels: HTMLCanvasElement[] = []
         const revealAll = typeof location !== "undefined" && new URLSearchParams(location.search).has("reveal")
         const focus = focusRef.current
+        // Turning the focus ring: hold the pointer down, the scope holds still, drag around it to turn
+        const view = { left: 0, top: 0, k: 1, sx: 0, sy: 0 }
+        const grab = { on: false, ang: 0, x: 0, used: false, glow: 0 }
+        const TURN = Math.PI * 0.8 // a turn of ~145 degrees runs focus across its full range
         const pointer = { cx: -9999, cy: -9999, last: -1e9, touch: false, frozen: false }
         const scope = { x: 0, y: 0, vx: 0, vy: 0, ready: false, speed: 0, focus: isCanvas ? 1 : 0 }
         let inside = false
@@ -212,6 +214,11 @@ export default function ConstellationField(props: Props) {
             if (Math.abs(focus.target - focus.value) < 0.0005) focus.value = focus.target
             // One layout read per frame
             const cr = canvas.getBoundingClientRect()
+            view.left = cr.left
+            view.top = cr.top
+            view.k = cr.width / Math.max(1, w)
+            view.sx = scope.x
+            view.sy = scope.y
 
             // Where the scope is heading
             let px = w / 2
@@ -275,8 +282,6 @@ export default function ConstellationField(props: Props) {
             const ex = exit * exit * (3 - 2 * exit)
             const fade = 1 - Math.min(1, ex * 1.6)
             const R = Math.max(2, baseR * (1 - 0.9 * ex))
-            if (ringRef.current) ringRef.current.style.opacity = String(fade)
-            if (rulerRef.current) rulerRef.current.style.transform = "translate3d(" + (-200 + focus.value * 90).toFixed(2) + "px,0,0)"
             if (sliderRef.current) sliderRef.current.setAttribute("aria-valuenow", focus.target.toFixed(2))
 
             // Depth offsets
@@ -441,6 +446,39 @@ export default function ConstellationField(props: Props) {
             ctx.moveTo(sx + R + 7, sy)
             ctx.arc(sx, sy, R + 7, 0, Math.PI * 2)
             ctx.stroke()
+            // Focus ring: knurled band outside the reticle that turns with the focus
+            grab.glow += ((grab.on ? 1 : 0) - grab.glow) * (1 - Math.exp(-dt / 120))
+            {
+                const turn = focus.value * TURN
+                const r1 = R + 10
+                const r2 = R + 15
+                ctx.lineWidth = 0.8
+                ctx.globalAlpha = (0.22 + 0.45 * grab.glow) * reticle * fade
+                ctx.beginPath()
+                for (let i = 0; i < 120; i++) {
+                    const a = turn + (i / 120) * Math.PI * 2
+                    const long = i % 10 === 0
+                    const ca = Math.cos(a)
+                    const sa = Math.sin(a)
+                    ctx.moveTo(sx + ca * r1, sy + sa * r1)
+                    ctx.lineTo(sx + ca * (long ? r2 + 4 : r2), sy + sa * (long ? r2 + 4 : r2))
+                }
+                ctx.stroke()
+                // Index mark at the top: the ring's zero sits under it when the view is sharp
+                ctx.globalAlpha = (0.5 + 0.4 * grab.glow) * reticle * fade
+                ctx.beginPath()
+                ctx.moveTo(sx, sy - r2 - 9)
+                ctx.lineTo(sx - 3, sy - r2 - 14)
+                ctx.lineTo(sx + 3, sy - r2 - 14)
+                ctx.closePath()
+                ctx.fillStyle = lineColor
+                ctx.fill()
+                ctx.lineWidth = 1.6
+                ctx.beginPath()
+                ctx.moveTo(sx + Math.cos(turn - Math.PI / 2) * (r1 - 2), sy + Math.sin(turn - Math.PI / 2) * (r1 - 2))
+                ctx.lineTo(sx + Math.cos(turn - Math.PI / 2) * (r2 + 6), sy + Math.sin(turn - Math.PI / 2) * (r2 + 6))
+                ctx.stroke()
+            }
             // Ticks where the crosshair crosses the rings
             ctx.lineWidth = 2
             ctx.globalAlpha = Math.min(1, crosshair * 2.2) * reticle * fade
@@ -478,9 +516,13 @@ export default function ConstellationField(props: Props) {
                 ctx.font = "11px 'Geist Mono', ui-monospace, monospace"
                 ctx.textAlign = "center"
                 // Readout sits below the scope, or above it when there is no room below
-                const below = sy + R + 34 <= h
+                const below = sy + R + 52 <= h
                 ctx.textBaseline = below ? "top" : "bottom"
-                ctx.fillText(txt, sx, below ? sy + R + 18 : sy - R - 18)
+                ctx.fillText(txt, sx, below ? sy + R + 30 : sy - R - 30)
+                if (!grab.used && !pointer.touch) {
+                    ctx.globalAlpha = 0.38 * reticle * fade
+                    ctx.fillText("HOLD AND DRAG TO FOCUS", sx, below ? sy + R + 46 : sy - R - 46)
+                }
             }
             ctx.globalAlpha = 1
         }
@@ -498,12 +540,35 @@ export default function ConstellationField(props: Props) {
         }
 
         // Input handlers only record the position; all layout reads happen once per frame in draw()
-        const onMove = (e: PointerEvent) => {
-            // Over the focus ring the scope holds still, and the normal cursor comes back
+        const angleAt = (x: number, y: number) => Math.atan2(y - (view.top + view.sy * view.k), x - (view.left + view.sx * view.k))
+        const onDown = (e: PointerEvent) => {
+            if (e.pointerType === "touch" || e.button !== 0) return
             const tgt = e.target as Element | null
-            if (tgt && tgt.closest && tgt.closest("[data-scope-ignore]")) {
-                pointer.frozen = true
-                setInside(false)
+            if (!tgt || !root.contains(tgt) || (tgt.closest && tgt.closest("a, button, [role='slider']"))) return
+            e.preventDefault()
+            grab.on = true
+            grab.used = true
+            grab.ang = angleAt(e.clientX, e.clientY)
+            grab.x = e.clientX
+        }
+        const onUp = () => {
+            grab.on = false
+        }
+        const onMove = (e: PointerEvent) => {
+            if (grab.on) {
+                // Near the scope's centre the angle is unstable, so fall back to sideways movement there
+                const dx = e.clientX - (view.left + view.sx * view.k)
+                const dy = e.clientY - (view.top + view.sy * view.k)
+                const a = angleAt(e.clientX, e.clientY)
+                let d: number
+                if (Math.hypot(dx, dy) > 40) {
+                    d = Math.atan2(Math.sin(a - grab.ang), Math.cos(a - grab.ang)) / TURN
+                } else {
+                    d = (e.clientX - grab.x) / 120
+                }
+                grab.ang = a
+                grab.x = e.clientX
+                focus.target = Math.min(1, Math.max(-1, focus.target + d))
                 return
             }
             pointer.frozen = false
@@ -552,6 +617,10 @@ export default function ConstellationField(props: Props) {
             else if (e.key === "]") focus.target = Math.min(1, focus.target + 0.1)
         }
         window.addEventListener("keydown", onKey)
+        root.addEventListener("pointerdown", onDown)
+        window.addEventListener("pointerup", onUp)
+        window.addEventListener("pointercancel", onUp)
+        window.addEventListener("blur", onUp)
         window.addEventListener("pointermove", onMove, { passive: true })
         // Browsers fire "over" events when the element under a still cursor changes (e.g. the loader lifting),
         // which gives the cursor position without waiting for the first mouse move
@@ -566,6 +635,10 @@ export default function ConstellationField(props: Props) {
             io.disconnect()
             setInside(false)
             window.removeEventListener("keydown", onKey)
+            root.removeEventListener("pointerdown", onDown)
+            window.removeEventListener("pointerup", onUp)
+            window.removeEventListener("pointercancel", onUp)
+            window.removeEventListener("blur", onUp)
             window.removeEventListener("pointermove", onMove)
             window.removeEventListener("pointerover", onMove)
             window.removeEventListener("touchstart", onTouch)
@@ -577,77 +650,21 @@ export default function ConstellationField(props: Props) {
         const f = focusRef.current
         f.target = Math.min(1, Math.max(-1, f.target + d))
     }
-    // Drag the ruler sideways to turn the focus; double-click to snap back to sharp
-    const onRulerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-        const el = e.currentTarget
-        el.setPointerCapture(e.pointerId)
-        const startX = e.clientX
-        const start = focusRef.current.target
-        const move = (ev: PointerEvent) => {
-            focusRef.current.target = Math.min(1, Math.max(-1, start + (ev.clientX - startX) / 90))
-        }
-        const up = () => {
-            el.removeEventListener("pointermove", move)
-            el.removeEventListener("pointerup", up)
-            el.removeEventListener("pointercancel", up)
-        }
-        el.addEventListener("pointermove", move)
-        el.addEventListener("pointerup", up)
-        el.addEventListener("pointercancel", up)
-    }
-    const onRulerKey = (e: React.KeyboardEvent) => {
+    const onSliderKey = (e: React.KeyboardEvent) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowDown") nudge(-0.05)
         else if (e.key === "ArrowRight" || e.key === "ArrowUp") nudge(0.05)
         else if (e.key === "Home" || e.key === "0") focusRef.current.target = 0
         else return
         e.preventDefault()
     }
-    const mono: React.CSSProperties = { fontFamily: "'Geist Mono', ui-monospace, monospace", fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase", lineHeight: 1.4 }
-    const btn: React.CSSProperties = { ...mono, background: "none", border: "none", padding: "4px 6px", color: starColor, cursor: "pointer", fontSize: 14, lineHeight: 1 }
+    // Keeps the keyboard focus control available while staying out of sight
+    const srOnly: React.CSSProperties = { position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0,0,0,0)", whiteSpace: "nowrap", border: 0 }
 
     return (
         <div ref={rootRef} data-scope-field="" style={{ ...style, position: "relative", width: "100%", height: "100%", minHeight: 200, overflow: "hidden", background }}>
             <canvas ref={canvasRef} aria-hidden="true" style={{ position: "absolute", inset: 0, display: "block", pointerEvents: "none" }} />
             {showFocus && !isCanvas ? (
-                <div ref={ringRef} data-scope-ignore="" style={{ position: "absolute", left: "50%", bottom: 26, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 10, zIndex: 2, color: starColor }}>
-                    <span style={{ ...mono, color: "#8A857C", marginRight: 6 }}>Focus</span>
-                    <button type="button" aria-label="Turn focus left" onClick={() => nudge(-0.15)} style={btn}>
-                        −
-                    </button>
-                    <div
-                        ref={sliderRef}
-                        role="slider"
-                        tabIndex={0}
-                        aria-label="Scope focus"
-                        aria-valuemin={-1}
-                        aria-valuemax={1}
-                        aria-valuenow={0}
-                        data-cursor="hover"
-                        onPointerDown={onRulerDown}
-                        onDoubleClick={() => (focusRef.current.target = 0)}
-                        onKeyDown={onRulerKey}
-                        style={{ position: "relative", width: 168, height: 22, overflow: "hidden", cursor: "ew-resize", touchAction: "none", outline: "none", maskImage: "linear-gradient(to right, transparent, #000 22%, #000 78%, transparent)", WebkitMaskImage: "linear-gradient(to right, transparent, #000 22%, #000 78%, transparent)" }}
-                    >
-                        <div
-                            ref={rulerRef}
-                            style={{
-                                position: "absolute",
-                                left: 0,
-                                top: 4,
-                                width: 568,
-                                height: 14,
-                                transform: "translate3d(-200px,0,0)",
-                                willChange: "transform",
-                                background:
-                                    "repeating-linear-gradient(90deg, rgba(237,233,225,0.75) 0 1px, transparent 1px 45px) 0 0 / 100% 14px no-repeat, repeating-linear-gradient(90deg, rgba(237,233,225,0.35) 0 1px, transparent 1px 9px) 0 5px / 100% 9px no-repeat",
-                            }}
-                        />
-                        <div style={{ position: "absolute", left: "50%", top: 0, width: 1, height: 22, background: starColor }} />
-                    </div>
-                    <button type="button" aria-label="Turn focus right" onClick={() => nudge(0.15)} style={btn}>
-                        +
-                    </button>
-                </div>
+                <div ref={sliderRef} role="slider" tabIndex={0} aria-label="Scope focus. Use arrow keys to turn the focus ring." aria-valuemin={-1} aria-valuemax={1} aria-valuenow={0} onKeyDown={onSliderKey} style={srOnly} />
             ) : null}
         </div>
     )
