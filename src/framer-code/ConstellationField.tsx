@@ -33,14 +33,26 @@ interface Props {
     reticle: number
     crosshair: number
     follow: number
+    weight: number
     focusTime: number
     readout: boolean
     idleWander: boolean
     seed: number
-    message: string
-    messageSize: number
+    birds: number
+    birdSize: number
+    birdColor: string
     style?: React.CSSProperties
 }
+
+// ASCII bird, two lines per frame: wings up, level, down, level
+const BIRD_FRAMES: string[][] = [
+    ["\\     /", " \\_v_/ "],
+    ["       ", "~~~v~~~"],
+    ["  _v_  ", " /   \\ "],
+    ["       ", "~~~v~~~"],
+]
+type Bird = { x: number; y: number; z: number; dir: 1 | -1; speed: number; phase: number; flap: number; bobA: number; bobF: number; size: number }
+type Sprite = { canvas: HTMLCanvasElement; w: number; h: number }
 
 type Star = { x: number; y: number; r: number; a: number; ph: number; sp: number; z: number }
 type Layer = { canvas: HTMLCanvasElement; z: number }
@@ -59,7 +71,7 @@ const FIELD_BANDS: [number, number][] = [
  * Performance: small stars are pre-rendered into a few depth layers; only bright stars are drawn live.
  */
 export default function ConstellationField(props: Props) {
-    const { background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, focusTime, readout, idleWander, seed, message, messageSize, style } = props
+    const { background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, birds, birdSize, birdColor, style } = props
     const rootRef = React.useRef<HTMLDivElement>(null)
     const canvasRef = React.useRef<HTMLCanvasElement>(null)
     const isCanvas = RenderTarget.current() === RenderTarget.canvas
@@ -78,9 +90,11 @@ export default function ConstellationField(props: Props) {
         let live: Star[] = []
         let fieldLayers: Layer[] = []
         let hiddenLayer: Layer | null = null
-        let textLayer: HTMLCanvasElement | null = null
+        let flock: Bird[] = []
+        // Pre-rendered bird frames per size, so each frame only copies small images
+        let sprites: Map<number, Sprite[]> = new Map()
         const pointer = { cx: -9999, cy: -9999, last: -1e9, touch: false }
-        const scope = { x: 0, y: 0, ready: false, speed: 0, focus: isCanvas ? 1 : 0 }
+        const scope = { x: 0, y: 0, vx: 0, vy: 0, ready: false, speed: 0, focus: isCanvas ? 1 : 0 }
         let inside = false
         let raf = 0
         let visible = true
@@ -122,53 +136,57 @@ export default function ConstellationField(props: Props) {
             return { canvas: c, z }
         }
 
-        // Hidden message: set once into its own layer, shown only inside the scope
-        const makeText = () => {
-            const text = (message || "").trim()
-            if (!text) {
-                textLayer = null
-                return
+        // ASCII birds: each size gets its own pre-rendered frames, drawn once at device resolution
+        const sizeOf = (z: number) => Math.round(birdSize * (0.7 + 0.6 * z))
+        const makeSprites = () => {
+            sprites = new Map()
+            for (const b of flock) {
+                const s = b.size
+                if (sprites.has(s)) continue
+                const frames = BIRD_FRAMES.map((lines) => {
+                    const c = document.createElement("canvas")
+                    const cw = Math.ceil(s * 0.62 * 7 + 4)
+                    const ch = Math.ceil(s * 1.1 * 2 + 4)
+                    c.width = Math.round(cw * dpr)
+                    c.height = Math.round(ch * dpr)
+                    const lc = c.getContext("2d")
+                    if (lc) {
+                        lc.setTransform(dpr, 0, 0, dpr, 0, 0)
+                        lc.font = "300 " + s + "px 'Geist Mono', ui-monospace, monospace"
+                        lc.fillStyle = birdColor
+                        lc.textAlign = "center"
+                        lc.textBaseline = "top"
+                        lines.forEach((ln, i) => lc.fillText(ln, cw / 2, 2 + i * s * 1.1))
+                    }
+                    return { canvas: c, w: cw, h: ch }
+                })
+                sprites.set(s, frames)
             }
-            const c = document.createElement("canvas")
-            c.width = Math.max(1, Math.round(w * dpr))
-            c.height = Math.max(1, Math.round(h * dpr))
-            const lc = c.getContext("2d")
-            if (!lc) return
-            lc.setTransform(dpr, 0, 0, dpr, 0, 0)
-            let size = messageSize > 0 ? messageSize : Math.max(24, Math.min(44, Math.round(w * 0.028)))
-            const forced = text.split(/\n/).map((s) => s.trim()).filter(Boolean)
-            if (forced.length > 1) {
-                // Explicit lines: grow to fit the widest line across ~86% of the field
-                lc.font = "italic 300 100px Newsreader, Georgia, serif"
-                const widest = Math.max(...forced.map((s) => lc.measureText(s).width))
-                const fitW = Math.floor((w * 0.86 * 100) / Math.max(1, widest))
-                const fitH = Math.floor((h * 0.86) / (forced.length * 1.08))
-                const fit = Math.min(fitW, fitH)
-                size = messageSize > 0 ? Math.min(messageSize, fit) : fit
-            }
-            lc.font = "italic 300 " + size + "px Newsreader, Georgia, serif"
-            lc.fillStyle = starColor
-            lc.textAlign = "center"
-            lc.textBaseline = "middle"
-            const maxW = Math.min(w * 0.74, 1120)
-            const lines: string[] = []
-            let line = ""
-            if (forced.length > 1) forced.forEach((s) => lines.push(s))
-            else for (const word of text.split(" ")) {
-                const test = line ? line + " " + word : word
-                if (line && lc.measureText(test).width > maxW) {
-                    lines.push(line)
-                    line = word
-                } else line = test
-            }
-            if (line) lines.push(line)
-            const lh = size * (forced.length > 1 ? 1.08 : 1.3)
-            const top = h / 2 - ((lines.length - 1) * lh) / 2
-            lines.forEach((l, i) => lc.fillText(l, w / 2, top + i * lh))
-            textLayer = c
+        }
+        const spawnBird = (b: Bird | null, anywhere: boolean): Bird => {
+            const z = 0.15 + Math.random() * 0.85
+            const dir: 1 | -1 = Math.random() < 0.7 ? 1 : -1
+            const bird: Bird = b || ({} as Bird)
+            bird.z = z
+            bird.dir = dir
+            bird.size = sizeOf(z)
+            // Nearer birds move faster and flap slower
+            bird.speed = 22 + 46 * z + Math.random() * 10
+            bird.flap = 2.4 - 0.9 * z + Math.random() * 0.6
+            bird.phase = Math.random() * 10
+            bird.bobA = 4 + Math.random() * 10
+            bird.bobF = 0.25 + Math.random() * 0.35
+            bird.y = h * (0.08 + Math.random() * 0.8)
+            const pad = bird.size * 5
+            bird.x = anywhere ? Math.random() * w : dir === 1 ? -pad : w + pad
+            return bird
+        }
+        const spawnFlock = () => {
+            flock = Array.from({ length: Math.max(0, Math.round(birds)) }, () => spawnBird(null, true))
+            makeSprites()
         }
         const fontSet = (document as any).fonts
-        if (fontSet && fontSet.load) fontSet.load("italic 300 40px Newsreader").then(() => w && makeText()).catch(() => {})
+        if (fontSet && fontSet.load) fontSet.load("300 14px 'Geist Mono'").then(() => w && makeSprites()).catch(() => {})
 
         const build = () => {
             // Layout size, not the on-screen size: previews and zoom can scale the page with a transform
@@ -196,7 +214,8 @@ export default function ConstellationField(props: Props) {
             const quiet = field.filter((s) => s.r <= 1.05)
             fieldLayers = FIELD_BANDS.map(([lo, hi]) => makeLayer(quiet.filter((s) => s.z >= lo && (s.z < hi || hi === 1)), (lo + hi) / 2))
             hiddenLayer = makeLayer(hidden, 0.2)
-            makeText()
+            if (flock.length !== Math.round(birds) || !flock.length) spawnFlock()
+            else makeSprites()
 
             if (!scope.ready) {
                 scope.x = w / 2
@@ -234,11 +253,33 @@ export default function ConstellationField(props: Props) {
             const edgeR = baseR + 13
             px = Math.min(Math.max(px, edgeR), w - edgeR)
             py = Math.min(Math.max(py, edgeR), h - edgeR)
-            const k = isCanvas || reduce ? 1 : 1 - Math.pow(1 - follow, dt / 16.7)
             const ox = scope.x
             const oy = scope.y
-            scope.x += (px - scope.x) * k
-            scope.y += (py - scope.y) * k
+            if (isCanvas || reduce || weight <= 0) {
+                const k = isCanvas || reduce ? 1 : 1 - Math.pow(1 - follow, dt / 16.7)
+                scope.x += (px - scope.x) * k
+                scope.y += (py - scope.y) * k
+                scope.vx = 0
+                scope.vy = 0
+            } else {
+                // Weighted scope: a damped spring, so it takes a moment to get going and eases to a stop
+                // with a slight settle, like a heavy instrument on a mount. Stepped in fixed 4ms slices
+                // so the feel is the same at 60Hz and 120Hz and never overshoots on a slow frame.
+                const wn = 16 - 10 * Math.min(1, weight)
+                const zeta = 0.92 - 0.12 * Math.min(1, weight)
+                let left = dt
+                while (left > 0) {
+                    const s = Math.min(4, left) / 1000
+                    scope.vx += (wn * wn * (px - scope.x) - 2 * zeta * wn * scope.vx) * s
+                    scope.vy += (wn * wn * (py - scope.y) - 2 * zeta * wn * scope.vy) * s
+                    scope.x += scope.vx * s
+                    scope.y += scope.vy * s
+                    left -= 4
+                }
+                // Keep the whole scope inside the field even during the settle
+                scope.x = Math.min(Math.max(scope.x, edgeR), w - edgeR)
+                scope.y = Math.min(Math.max(scope.y, edgeR), h - edgeR)
+            }
             const v = Math.hypot(scope.x - ox, scope.y - oy) / Math.max(dt, 1)
             scope.speed += (v - scope.speed) * 0.2
             if (!isCanvas) {
@@ -310,11 +351,6 @@ export default function ConstellationField(props: Props) {
                 ctx.globalAlpha = f
                 ctx.drawImage(hiddenLayer.canvas, -depth + ofx(hiddenLayer.z), -depth + ofy(hiddenLayer.z), lw, lh)
             }
-            // The message stays still (no depth shift) so it reads; legible while moving, crisp once focused
-            if (textLayer) {
-                ctx.globalAlpha = 0.45 + 0.5 * f
-                ctx.drawImage(textLayer, 0, 0, w, h)
-            }
             if (allPts.length) {
                 ctx.strokeStyle = lineColor
                 ctx.lineWidth = 0.8
@@ -330,6 +366,34 @@ export default function ConstellationField(props: Props) {
                 ctx.stroke()
             }
             ctx.restore()
+
+            // Birds fly across the whole field, over the scope. Far birds are smaller, slower and dimmer.
+            const ds = isCanvas || reduce ? 0 : dt / 1000
+            for (const b of flock) {
+                b.x += b.dir * b.speed * ds
+                b.phase += b.flap * ds
+                const frames = sprites.get(b.size)
+                if (!frames) continue
+                const sp = frames[Math.floor(b.phase * 4) % frames.length]
+                const pad = sp.w
+                if ((b.dir === 1 && b.x > w + pad) || (b.dir === -1 && b.x < -pad)) {
+                    spawnBird(b, false)
+                    continue
+                }
+                const by = b.y + Math.sin(t * b.bobF * Math.PI * 2 + b.phase * 0.3) * b.bobA
+                const bx = b.x + ofx(b.z * 0.6)
+                ctx.globalAlpha = 0.5 + 0.45 * b.z
+                if (b.dir === 1) ctx.drawImage(sp.canvas, bx - sp.w / 2, by + ofy(b.z * 0.6) - sp.h / 2, sp.w, sp.h)
+                else {
+                    // Mirror so the beak leads the way
+                    ctx.save()
+                    ctx.translate(bx, by + ofy(b.z * 0.6))
+                    ctx.scale(-1, 1)
+                    ctx.drawImage(sp.canvas, -sp.w / 2, -sp.h / 2, sp.w, sp.h)
+                    ctx.restore()
+                }
+            }
+            ctx.globalAlpha = 1
 
             // Crosshair across the whole field, broken around the scope
             const hx = Math.round(sx) + 0.5
@@ -468,7 +532,7 @@ export default function ConstellationField(props: Props) {
             window.removeEventListener("touchstart", onTouch)
             window.removeEventListener("touchmove", onTouch)
         }
-    }, [background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, focusTime, readout, idleWander, seed, message, messageSize, isCanvas])
+    }, [background, starColor, lineColor, density, hiddenDensity, scopeRadius, depth, landX, landY, reticle, crosshair, follow, weight, focusTime, readout, idleWander, seed, birds, birdSize, birdColor, isCanvas])
 
     return (
         <div ref={rootRef} data-scope-field="" aria-hidden="true" style={{ ...style, position: "relative", width: "100%", height: "100%", minHeight: 200, overflow: "hidden", background }}>
@@ -494,8 +558,10 @@ ConstellationField.defaultProps = {
     readout: true,
     idleWander: true,
     seed: 7,
-    message: "From patterns of thought\nto poetry of form.",
-    messageSize: 0,
+    weight: 0.6,
+    birds: 7,
+    birdSize: 12,
+    birdColor: "#FFFFFF",
 }
 
 addPropertyControls(ConstellationField, {

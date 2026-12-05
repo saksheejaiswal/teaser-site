@@ -58,8 +58,10 @@ export default function Home() {
                         readout={true}
                         idleWander={true}
                         seed={7}
-                        message={"From patterns of thought\nto poetry of form."}
-                        messageSize={0}
+                        weight={0.6}
+                        birds={7}
+                        birdSize={12}
+                        birdColor="#FFFFFF"
                     />
                 </div>
                 <HeroMeta style={{ position: "relative", zIndex: 1, width: "100%", display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
