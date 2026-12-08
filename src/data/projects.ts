@@ -10,7 +10,7 @@ const LINKS_ON = false
 const small = (p: Project): Project => (p.image ? { ...p, image: { ...p.image, src: p.image.src + "?scale-down-to=512" } } : p)
 
 // Content of the Home page "Project Stack" instance in Framer, in the same order.
-const allProjects: Project[] = [
+export const allProjects: Project[] = [
     {
         title: "Async Learning Gamification",
         line: "A visual progress system for ALLEN Digital’s Async self-study platform, built for Grades 6 to 8.",
