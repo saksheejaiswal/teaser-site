@@ -2,20 +2,21 @@
 // star. Built from flat shapes so it sits with the clean, modern style; meant to be replaced by Saksh's
 // own drawing.
 
-export default function Kitsune({ visible }: { visible: boolean }) {
+export default function Kitsune({ visible, aside = false }: { visible: boolean; aside?: boolean }) {
     return (
         <div
             aria-hidden="true"
             className="kitsune"
             style={{
                 position: "fixed",
-                left: "50%",
-                bottom: "27vh",
-                height: "36vh",
+                // during the game she steps to the side and watches
+                left: aside ? "14%" : "50%",
+                bottom: aside ? "24vh" : "27vh",
+                height: aside ? "30vh" : "36vh",
                 aspectRatio: "200 / 420",
                 transform: "translateX(-50%) translateY(" + (visible ? 0 : 14) + "px)",
                 opacity: visible ? 1 : 0,
-                transition: "opacity 1200ms ease, transform 1600ms cubic-bezier(.16,1,.3,1)",
+                transition: "opacity 1200ms ease, transform 1600ms cubic-bezier(.16,1,.3,1), left 1400ms cubic-bezier(.65,0,.35,1), bottom 1400ms cubic-bezier(.65,0,.35,1), height 1400ms cubic-bezier(.65,0,.35,1)",
                 pointerEvents: "none",
                 zIndex: 2,
             }}

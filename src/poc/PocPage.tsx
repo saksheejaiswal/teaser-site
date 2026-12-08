@@ -4,12 +4,14 @@ import EyeIntro from "./EyeIntro"
 import Meadow from "./Meadow"
 import Kitsune from "./Kitsune"
 import Dialogue, { type Choice } from "./Dialogue"
+import Misfits from "./Misfits"
+import Systems from "./Systems"
 import Grain from "../components/Grain"
 import "./poc.css"
 
 // POC of the new opening: eye → big bang → warp → a night meadow, a masked girl, and a choice.
 
-type Beat = "intro" | "world" | "hello" | "game"
+type Beat = "intro" | "world" | "hello" | "game" | "solved" | "systems"
 
 export default function PocPage() {
     const navigate = useNavigate()
@@ -39,25 +41,32 @@ export default function PocPage() {
         ],
     }
     const game: { text: string; choices: Choice[] } = {
-        text: "The game is still being built. Come back soon, or see the work in the meantime.",
+        text: "Some of these don’t quite fit. Find them, and set them right.",
+        choices: [{ label: "I give up. Just show me.", onPick: () => setBeat("solved") }],
+    }
+    const solved: { text: string; choices: Choice[] } = {
+        text: "Bothered, aren’t you? So am I, when something doesn’t quite fit. That feeling is most of my work.",
         choices: [
-            { label: "Show me the work", onPick: () => navigate("/work") },
-            { label: "Go back", onPick: () => setBeat("hello") },
+            { label: "Show me what you built", onPick: () => setBeat("systems") },
+            { label: "Take me to all the work", onPick: () => navigate("/work") },
         ],
     }
-    const talk = beat === "game" ? game : hello
+    const talk = beat === "game" ? game : beat === "solved" ? solved : hello
+    const onSolved = React.useCallback(() => setBeat("solved"), [])
 
     return (
         <div className="poc">
             <Meadow visible={world} />
-            <Kitsune visible={girl} />
+            <Kitsune visible={girl} aside={beat === "game" || beat === "solved"} />
+            <Misfits visible={beat === "game"} onSolved={onSolved} />
             <header className="poc-head" style={{ opacity: world ? 1 : 0 }}>
                 <span>Sakshee Jaiswal</span>
                 <a href="/work" onClick={(e) => (e.preventDefault(), navigate("/work"))}>
                     Work
                 </a>
             </header>
-            <Dialogue visible={beat === "hello" || beat === "game"} speaker="Saksh" text={talk.text} choices={talk.choices} />
+            <Dialogue visible={beat === "hello" || beat === "game" || beat === "solved"} speaker="Saksh" text={talk.text} choices={talk.choices} />
+            <Systems visible={beat === "systems"} onBack={() => setBeat("hello")} />
             {beat === "intro" ? <EyeIntro onLanding={onLanding} onDone={onDone} /> : null}
             <Grain opacity={0.07} />
         </div>
