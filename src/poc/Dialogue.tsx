@@ -5,7 +5,7 @@ import * as React from "react"
 
 export type Choice = { label: string; onPick: () => void }
 
-export default function Dialogue({ visible, speaker, text, choices }: { visible: boolean; speaker: string; text: string; choices: Choice[] }) {
+export default function Dialogue({ visible, speaker, text, choices, onContinue, autoMs }: { visible: boolean; speaker: string; text: string; choices: Choice[]; onContinue?: () => void; autoMs?: number }) {
     const [shown, setShown] = React.useState(0)
     const [active, setActive] = React.useState(0)
     const done = shown >= text.length
@@ -21,6 +21,13 @@ export default function Dialogue({ visible, speaker, text, choices }: { visible:
         return () => clearTimeout(id)
     }, [visible, shown, done, text])
 
+    // with no choices, the story moves on by itself once the line has been read
+    React.useEffect(() => {
+        if (!visible || !done || choices.length || !onContinue || !autoMs) return
+        const id = setTimeout(onContinue, autoMs)
+        return () => clearTimeout(id)
+    }, [visible, done, choices.length, onContinue, autoMs])
+
     React.useEffect(() => {
         if (!visible) return
         const onKey = (e: KeyboardEvent) => {
@@ -28,6 +35,13 @@ export default function Dialogue({ visible, speaker, text, choices }: { visible:
                 if (e.key === "Enter" || e.key === " ") {
                     setShown(text.length)
                     e.preventDefault()
+                }
+                return
+            }
+            if (!choices.length) {
+                if ((e.key === "Enter" || e.key === " ") && onContinue) {
+                    e.preventDefault()
+                    onContinue()
                 }
                 return
             }
@@ -40,15 +54,16 @@ export default function Dialogue({ visible, speaker, text, choices }: { visible:
         }
         window.addEventListener("keydown", onKey)
         return () => window.removeEventListener("keydown", onKey)
-    }, [visible, done, choices, active, text])
+    }, [visible, done, choices, active, text, onContinue])
 
     return (
-        <div className={"dlg" + (visible ? " dlg-on" : "")} role="dialog" aria-label={speaker + " says"} onClick={() => !done && setShown(text.length)}>
+        <div className={"dlg" + (visible ? " dlg-on" : "")} role="dialog" aria-label={speaker + " says"} onClick={() => (!done ? setShown(text.length) : !choices.length && onContinue ? onContinue() : undefined)}>
             <div className="dlg-tab">{speaker}</div>
             <p className="dlg-text" aria-live="polite">
                 {text.slice(0, shown)}
                 <span className="dlg-caret" style={{ opacity: done ? 0 : 1 }} />
             </p>
+            {choices.length ? (
             <ul className="dlg-choices" style={{ opacity: done ? 1 : 0, pointerEvents: done ? "auto" : "none" }}>
                 {choices.map((c, i) => (
                     <li key={c.label}>
@@ -59,9 +74,16 @@ export default function Dialogue({ visible, speaker, text, choices }: { visible:
                     </li>
                 ))}
             </ul>
-            <div className="dlg-hint" style={{ opacity: done ? 1 : 0 }}>
-                ↑ ↓ to choose · Enter to select
-            </div>
+            ) : null}
+            {choices.length ? (
+                <div className="dlg-hint" style={{ opacity: done ? 1 : 0 }}>
+                    ↑ ↓ to choose · Enter to select
+                </div>
+            ) : onContinue ? (
+                <div className="dlg-next" style={{ opacity: done ? 1 : 0 }}>
+                    Enter to continue
+                </div>
+            ) : null}
         </div>
     )
 }

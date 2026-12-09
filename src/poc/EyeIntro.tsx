@@ -19,16 +19,22 @@ const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v))
 const ease = (t: number) => t * t * (3 - 2 * t)
 const easeIn = (t: number) => t * t * t
 
-// Timeline, in seconds
-const T = { eyeIn: 1.0, dilate: 1.4, dilateEnd: 3.3, bang: 3.3, lineIn: 3.9, lineOut: 6.6, warp: 6.4, warpPeak: 7.4, land: 8.1, end: 8.7 }
+// The eye is the loader: its pupil dilates with real loading progress and the bang waits until the
+// page is ready. Everything after the bang is timed from the bang, in seconds.
+const EYE_IN = 0.8
+const MIN_LOAD = 1.6
+const T = { bang: 0, lineIn: 0.6, lineOut: 3.3, warp: 3.1, warpPeak: 4.1, land: 4.8, end: 5.4 }
 
 type Particle = { x: number; y: number; vx: number; vy: number; hue: number; life: number; size: number }
 type WarpStar = { x: number; y: number; z: number; pz: number }
 
-export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; onLanding?: () => void }) {
+export default function EyeIntro({ ready, onDone, onLanding }: { ready: boolean; onDone: () => void; onLanding?: () => void }) {
     const canvasRef = React.useRef<HTMLCanvasElement>(null)
     const lineRef = React.useRef<HTMLDivElement>(null)
     const doneRef = React.useRef(false)
+    const readyRef = React.useRef(ready)
+    readyRef.current = ready
+    const [loaded, setLoaded] = React.useState(false)
 
     const finish = React.useCallback(() => {
         if (doneRef.current) return
@@ -83,14 +89,31 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
 
         const t0 = performance.now()
         let prev = t0
+        let progress = 0
+        let bangAt = -1
+        let winLoaded = document.readyState === "complete"
+        const onWin = () => (winLoaded = true)
+        window.addEventListener("load", onWin)
+        let fontsReady = false
+        ;(document as any).fonts?.ready?.then(() => (fontsReady = true)) ?? (fontsReady = true)
         let banged = false
         let landed = false
         let raf = 0
 
         const tick = (now: number) => {
-            const t = (now - t0) / 1000
+            const clock = (now - t0) / 1000
             const dt = Math.min(0.05, (now - prev) / 1000)
             prev = now
+            // loading: creep toward 85% on time alone, finish only once everything is ready
+            const allReady = readyRef.current && winLoaded && fontsReady
+            const target = allReady && clock > MIN_LOAD ? 1 : Math.min(0.85, clock / 3.2)
+            progress += (target - progress) * (1 - Math.exp(-dt * (allReady ? 3.5 : 1.6)))
+            if (bangAt < 0 && allReady && progress > 0.985 && clock > MIN_LOAD) {
+                bangAt = clock
+                setLoaded(true)
+            }
+            // t: time since the bang (negative while loading)
+            const t = bangAt < 0 ? -1 : clock - bangAt
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
             const cx = w / 2
             const cy = h / 2
@@ -108,10 +131,10 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
                 ctx.fillRect(0, 0, w, h)
             }
 
-            // 1. The eye
+            // 1. The eye, dilating with the loading progress
             if (t < T.bang + 0.15 && iris) {
-                const fadeIn = ease(clamp(t / T.eyeIn))
-                const d = easeIn(clamp((t - T.dilate) / (T.dilateEnd - T.dilate)))
+                const fadeIn = ease(clamp(clock / EYE_IN))
+                const d = easeIn(clamp(progress))
                 // the pupil grows and the iris is pushed outward, getting thinner and brighter
                 const push = 1 + d * 0.9
                 const shake = d * d * 3
@@ -120,7 +143,7 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
                 const half = Ri * 1.15 * push
                 ctx.save()
                 ctx.translate(sx, sy)
-                ctx.rotate(t * 0.05)
+                ctx.rotate(clock * 0.05)
                 ctx.globalAlpha = fadeIn
                 ctx.drawImage(iris, -half, -half, half * 2, half * 2)
                 ctx.globalCompositeOperation = "lighter"
@@ -160,7 +183,7 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
             }
 
             // 2. The bang: a flash, then debris flying out and slowing into a field of stars
-            if (t >= T.bang && !banged) {
+            if (bangAt >= 0 && t >= T.bang && !banged) {
                 banged = true
                 spawnBang()
             }
@@ -203,7 +226,7 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
             }
 
             // 3. Warp: stars stream toward the viewer, then slow into the landing
-            if (t >= T.warp) {
+            if (bangAt >= 0 && t >= T.warp) {
                 const into = clamp((t - T.warp) / (T.warpPeak - T.warp))
                 const out = clamp((t - T.warpPeak) / (T.land - T.warpPeak))
                 const speed = (easeIn(into) * (1 - ease(out)) * 2.4 + 0.05) * dt
@@ -235,19 +258,19 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
             // the line in the debris
             const ln = lineRef.current
             if (ln) {
-                const a = clamp((t - T.lineIn) / 0.9) * (1 - clamp((t - T.lineOut) / 0.5))
+                const a = bangAt < 0 ? 0 : clamp((t - T.lineIn) / 0.9) * (1 - clamp((t - T.lineOut) / 0.5))
                 ln.style.opacity = String(a)
                 ln.style.transform = "translate3d(0," + (1 - ease(clamp((t - T.lineIn) / 1.2))) * 10 + "px,0)"
             }
 
             // fade to the world
-            if (t >= T.land && !landed) {
+            if (bangAt >= 0 && t >= T.land && !landed) {
                 landed = true
                 onLanding?.()
             }
-            const cover = clamp((t - T.land) / (T.end - T.land))
+            const cover = bangAt < 0 ? 0 : clamp((t - T.land) / (T.end - T.land))
             canvas.style.opacity = String(1 - cover)
-            if (t >= T.end) {
+            if (bangAt >= 0 && t >= T.end) {
                 finish()
                 return
             }
@@ -257,6 +280,7 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
         return () => {
             cancelAnimationFrame(raf)
             window.removeEventListener("resize", resize)
+            window.removeEventListener("load", onWin)
         }
     }, [finish, onLanding])
 
@@ -268,11 +292,12 @@ export default function EyeIntro({ onDone, onLanding }: { onDone: () => void; on
             </div>
             <button
                 type="button"
+                className="skip-intro"
                 onClick={() => {
                     onLanding?.()
                     finish()
                 }}
-                style={{ position: "absolute", right: 28, bottom: 24, pointerEvents: "auto", background: "none", border: "none", color: "rgba(241,238,232,0.6)", fontFamily: "'Geist Mono', ui-monospace, monospace", fontSize: 11, letterSpacing: "0.12em", textTransform: "uppercase", cursor: "pointer", padding: 8 }}
+                style={{ opacity: loaded ? 1 : 0, pointerEvents: loaded ? "auto" : "none", transition: "opacity 400ms ease", position: "absolute", right: 28, bottom: 24, background: "none", border: "none", color: "rgba(241,238,232,0.6)", fontFamily: "'Geist Mono', ui-monospace, monospace", fontSize: 11, letterSpacing: "0.12em", textTransform: "uppercase", cursor: "pointer", padding: 8 }}
             >
                 Skip intro
             </button>

@@ -1,62 +1,98 @@
 import * as React from "react"
 
-// The game: a tidy pattern of tiles where a few don't quite fit. Click a misfit to set it right.
-// Clicking a correct tile makes it shake. When every misfit is fixed, onSolved fires.
+// The game: a tidy pattern of star tiles where a few don't quite fit. Clicking a misfit sets it right,
+// but the pattern never quite settles: after the first couple of fixes, something else slips out of line.
+// Once the visitor has made enough fixes, or spent long enough, onStuck fires so the story can move on.
 
-type Flaw = "size" | "tilt" | "shade" | "offset" | "corner" | "petals"
-const FLAWS: Flaw[] = ["size", "tilt", "shade", "offset", "corner", "petals"]
+type Flaw = "size" | "tilt" | "shade" | "offset" | "corner" | "points"
+const FLAWS: Flaw[] = ["size", "tilt", "shade", "offset", "corner", "points"]
 const COLS = 6
 const ROWS = 4
-// fixed positions so every visitor gets the same puzzle
-const SPOTS = [3, 7, 10, 14, 19, 22]
+const START: [number, Flaw][] = [
+    [3, "size"],
+    [7, "tilt"],
+    [10, "shade"],
+    [14, "offset"],
+    [19, "corner"],
+    [22, "points"],
+]
 
-function Flower({ petals, colour }: { petals: number; colour: string }) {
+function Star({ points, colour }: { points: number; colour: string }) {
+    // a sparkle: long and short rays alternating
+    const d: string[] = []
+    const n = points * 2
+    for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 - Math.PI / 2
+        const r = i % 2 === 0 ? (i % 4 === 0 ? 16 : 11) : 3.2
+        d.push((i ? "L" : "M") + (Math.cos(a) * r).toFixed(2) + "," + (Math.sin(a) * r).toFixed(2))
+    }
     return (
-        <svg viewBox="-20 -20 40 40" width="46%" height="46%" aria-hidden="true">
-            {Array.from({ length: petals }, (_, i) => (
-                <ellipse key={i} cx="0" cy="-9" rx="4.6" ry="9" fill={colour} transform={"rotate(" + (i * 360) / petals + ")"} />
-            ))}
-            <circle r="4" fill="#F2C24B" />
+        <svg viewBox="-20 -20 40 40" width="50%" height="50%" aria-hidden="true">
+            <path d={d.join(" ") + "Z"} fill={colour} />
         </svg>
     )
 }
 
-export default function Misfits({ visible, onSolved, hintAfter = 15000 }: { visible: boolean; onSolved: () => void; hintAfter?: number }) {
-    const [fixed, setFixed] = React.useState<Set<number>>(() => new Set())
+export default function Misfits({ visible, onStuck, stuckAfterFixes = 5, stuckAfterMs = 25000 }: { visible: boolean; onStuck: () => void; stuckAfterFixes?: number; stuckAfterMs?: number }) {
+    const [flaws, setFlaws] = React.useState<Map<number, Flaw>>(() => new Map(START))
+    const [fixes, setFixes] = React.useState(0)
+    const [fixedGlow, setFixedGlow] = React.useState<Set<number>>(() => new Set())
     const [shake, setShake] = React.useState<number | null>(null)
-    const [hint, setHint] = React.useState<number | null>(null)
-    const solvedRef = React.useRef(false)
-    const flawAt = (i: number): Flaw | null => {
-        const k = SPOTS.indexOf(i)
-        return k >= 0 ? FLAWS[k] : null
-    }
+    const [slip, setSlip] = React.useState<number | null>(null)
+    const stuckRef = React.useRef(false)
+    const startRef = React.useRef(0)
+
+    const stuck = React.useCallback(() => {
+        if (stuckRef.current) return
+        stuckRef.current = true
+        onStuck()
+    }, [onStuck])
 
     React.useEffect(() => {
         if (!visible) return
-        // after a while, point gently at one misfit that's still out
-        const id = setTimeout(() => {
-            const left = SPOTS.find((s) => !fixed.has(s))
-            if (left !== undefined) setHint(left)
-        }, hintAfter)
+        startRef.current = performance.now()
+        const id = setTimeout(stuck, stuckAfterMs)
         return () => clearTimeout(id)
-    }, [visible, fixed, hintAfter])
+    }, [visible, stuck, stuckAfterMs])
 
     React.useEffect(() => {
-        if (fixed.size === SPOTS.length && !solvedRef.current) {
-            solvedRef.current = true
-            const id = setTimeout(onSolved, 700)
+        if (fixes >= stuckAfterFixes) {
+            const id = setTimeout(stuck, 900)
             return () => clearTimeout(id)
         }
-    }, [fixed, onSolved])
+    }, [fixes, stuckAfterFixes, stuck])
 
     const pick = (i: number) => {
-        const f = flawAt(i)
-        if (f && !fixed.has(i)) {
-            setFixed((prev) => new Set(prev).add(i))
-            if (hint === i) setHint(null)
-        } else if (!f) {
+        if (stuckRef.current) return
+        if (!flaws.has(i)) {
             setShake(i)
             setTimeout(() => setShake((s) => (s === i ? null : s)), 380)
+            return
+        }
+        const next = new Map(flaws)
+        next.delete(i)
+        setFlaws(next)
+        setFixes((n) => n + 1)
+        setFixedGlow((g) => new Set(g).add(i))
+        setTimeout(() => setFixedGlow((g) => {
+            const c = new Set(g)
+            c.delete(i)
+            return c
+        }), 900)
+        // after the first two fixes, something else slips out of line
+        if (fixes >= 1) {
+            setTimeout(() => {
+                setFlaws((cur) => {
+                    const clean: number[] = []
+                    for (let k = 0; k < COLS * ROWS; k++) if (!cur.has(k) && k !== i) clean.push(k)
+                    const at = clean[Math.floor(Math.random() * clean.length)]
+                    const m = new Map(cur)
+                    m.set(at, FLAWS[Math.floor(Math.random() * FLAWS.length)])
+                    setSlip(at)
+                    setTimeout(() => setSlip((s) => (s === at ? null : s)), 700)
+                    return m
+                })
+            }, 650)
         }
     }
 
@@ -65,17 +101,16 @@ export default function Misfits({ visible, onSolved, hintAfter = 15000 }: { visi
             <div className="game-top">
                 <span>Find what doesn’t fit</span>
                 <span>
-                    {fixed.size} / {SPOTS.length}
+                    Fixed {fixes} · {flaws.size} left
                 </span>
             </div>
             <div className="game-grid" style={{ gridTemplateColumns: "repeat(" + COLS + ", 1fr)" }}>
                 {Array.from({ length: COLS * ROWS }, (_, i) => {
-                    const f = flawAt(i)
-                    const off = f && !fixed.has(i) ? f : null
-                    const cls = "tile" + (off ? " flaw-" + off : "") + (f && fixed.has(i) ? " is-fixed" : "") + (shake === i ? " is-shake" : "") + (hint === i ? " is-hint" : "")
+                    const f = flaws.get(i) || null
+                    const cls = "tile" + (f ? " flaw-" + f : "") + (fixedGlow.has(i) ? " is-fixed" : "") + (shake === i ? " is-shake" : "") + (slip === i ? " is-slip" : "")
                     return (
                         <button key={i} type="button" className={cls} onClick={() => pick(i)} aria-label={"Tile " + (i + 1)}>
-                            <Flower petals={off === "petals" ? 5 : 6} colour={off === "shade" ? "#8A6CF0" : "#6E5CF5"} />
+                            <Star points={f === "points" ? 3 : 4} colour={f === "shade" ? "#B9A6FF" : "#DCE2FF"} />
                         </button>
                     )
                 })}

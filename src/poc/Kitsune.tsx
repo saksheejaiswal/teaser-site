@@ -10,9 +10,10 @@ export default function Kitsune({ visible, aside = false }: { visible: boolean; 
             style={{
                 position: "fixed",
                 // during the game she steps to the side and watches
-                left: aside ? "14%" : "50%",
-                bottom: aside ? "24vh" : "27vh",
-                height: aside ? "30vh" : "36vh",
+                // she stands on the hill's crest; during the game she steps aside to watch
+                left: aside ? "16%" : "50%",
+                bottom: aside ? "21.5vh" : "32.8vh",
+                height: aside ? "24vh" : "28vh",
                 aspectRatio: "200 / 420",
                 transform: "translateX(-50%) translateY(" + (visible ? 0 : 14) + "px)",
                 opacity: visible ? 1 : 0,

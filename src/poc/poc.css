@@ -451,3 +451,17 @@
         transition: none;
     }
 }
+
+/* a tile slipping out of line catches the eye for a moment */
+.is-slip {
+    box-shadow: 0 0 0 1px rgba(241, 238, 232, 0.35);
+}
+/* dialogue with no choices: a quiet prompt to continue */
+.dlg-next {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--mute);
+    transition: opacity 400ms ease;
+}

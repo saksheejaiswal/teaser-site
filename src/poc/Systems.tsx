@@ -15,7 +15,7 @@ export default function Systems({ visible, onBack }: { visible: boolean; onBack:
         <section className={"sys" + (visible ? " sys-on" : "")} aria-hidden={!visible}>
             <header className="sys-head">
                 <button type="button" onClick={onBack}>
-                    ← Back to the meadow
+                    ← Back to the stars
                 </button>
                 <Link to="/work">All work</Link>
             </header>

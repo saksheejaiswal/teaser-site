@@ -1,7 +1,7 @@
 import * as React from "react"
 import { useNavigate } from "react-router-dom"
 import EyeIntro from "./EyeIntro"
-import Meadow from "./Meadow"
+import StarWorld from "./StarWorld"
 import Kitsune from "./Kitsune"
 import Dialogue, { type Choice } from "./Dialogue"
 import Misfits from "./Misfits"
@@ -18,6 +18,8 @@ export default function PocPage() {
     const [beat, setBeat] = React.useState<Beat>("intro")
     const [world, setWorld] = React.useState(false)
     const [girl, setGirl] = React.useState(false)
+    const [worldReady, setWorldReady] = React.useState(false)
+    const onWorldReady = React.useCallback(() => setWorldReady(true), [])
 
     const onLanding = React.useCallback(() => setWorld(true), [])
     const onDone = React.useCallback(() => setBeat("world"), [])
@@ -40,34 +42,27 @@ export default function PocPage() {
             { label: "I’m in a bit of a hurry. Show me the work.", onPick: () => navigate("/work") },
         ],
     }
-    const game: { text: string; choices: Choice[] } = {
-        text: "Some of these don’t quite fit. Find them, and set them right.",
-        choices: [{ label: "I give up. Just show me.", onPick: () => setBeat("solved") }],
-    }
-    const solved: { text: string; choices: Choice[] } = {
-        text: "Bothered, aren’t you? So am I, when something doesn’t quite fit. That feeling is most of my work.",
-        choices: [
-            { label: "Show me what you built", onPick: () => setBeat("systems") },
-            { label: "Take me to all the work", onPick: () => navigate("/work") },
-        ],
-    }
+    // the game never settles; when the visitor is stuck, she says what they feel, then the story moves on
+    const toSystems = React.useCallback(() => setBeat("systems"), [])
+    const game = { text: "Some of these don’t quite fit. Find them, and set them right.", choices: [] as Choice[] }
+    const solved = { text: "Bothered, aren’t you? So am I, when something doesn’t quite fit. That feeling is most of my work.", choices: [] as Choice[] }
     const talk = beat === "game" ? game : beat === "solved" ? solved : hello
-    const onSolved = React.useCallback(() => setBeat("solved"), [])
+    const onStuck = React.useCallback(() => setBeat("solved"), [])
 
     return (
         <div className="poc">
-            <Meadow visible={world} />
+            <StarWorld visible={world} onReady={onWorldReady} />
             <Kitsune visible={girl} aside={beat === "game" || beat === "solved"} />
-            <Misfits visible={beat === "game"} onSolved={onSolved} />
+            <Misfits visible={beat === "game"} onStuck={onStuck} />
             <header className="poc-head" style={{ opacity: world ? 1 : 0 }}>
                 <span>Sakshee Jaiswal</span>
                 <a href="/work" onClick={(e) => (e.preventDefault(), navigate("/work"))}>
-                    Work
+                    All work
                 </a>
             </header>
-            <Dialogue visible={beat === "hello" || beat === "game" || beat === "solved"} speaker="Saksh" text={talk.text} choices={talk.choices} />
+            <Dialogue visible={beat === "hello" || beat === "game" || beat === "solved"} speaker="Saksh" text={talk.text} choices={talk.choices} onContinue={beat === "solved" ? toSystems : undefined} autoMs={beat === "solved" ? 2600 : undefined} />
             <Systems visible={beat === "systems"} onBack={() => setBeat("hello")} />
-            {beat === "intro" ? <EyeIntro onLanding={onLanding} onDone={onDone} /> : null}
+            {beat === "intro" ? <EyeIntro ready={worldReady} onLanding={onLanding} onDone={onDone} /> : null}
             <Grain opacity={0.07} />
         </div>
     )
